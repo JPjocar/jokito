@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calamares Cevichería - Chatbot</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body { background: #e5ddd5; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        .chat-container { width: 100%; max-width: 500px; height: 90vh; background: #fff; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
+        .chat-header { background: #075e54; color: white; padding: 14px 20px; display: flex; align-items: center; gap: 12px; }
+        .chat-avatar { width: 42px; height: 42px; background: #25d366; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 22px; }
+        .chat-title h2 { font-size: 16px; font-weight: 600; }
+        .chat-title p { font-size: 12px; opacity: 0.85; }
+        .chat-messages { flex: 1; padding: 16px; overflow-y: auto; background: #efeae2; display: flex; flex-direction: column; gap: 10px; }
+        .msg { max-width: 80%; padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.45; word-wrap: break-word; position: relative; }
+        .msg.user { align-self: flex-end; background: #dcf8c6; border-top-right-radius: 2px; }
+        .msg.bot { align-self: flex-start; background: #ffffff; border-top-left-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .msg-time { font-size: 10px; color: #888; text-align: right; margin-top: 4px; }
+        .chat-input-area { display: flex; padding: 12px; background: #f0f0f0; gap: 8px; align-items: center; }
+        .chat-input { flex: 1; padding: 12px 16px; border: 1px solid #ccc; border-radius: 24px; outline: none; font-size: 14px; background: #fff; }
+        .chat-input:focus { border-color: #075e54; }
+        .btn-send { background: #075e54; color: white; border: none; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; display: flex; justify-content: center; align-items: center; font-size: 18px; transition: background 0.2s; }
+        .btn-send:hover { background: #128c7e; }
+        .typing { font-style: italic; color: #777; font-size: 12px; display: none; margin-bottom: 6px; }
+    </style>
+</head>
+<body>
+
+<div class="chat-container">
+    <div class="chat-header">
+        <div class="chat-avatar">🐟</div>
+        <div class="chat-title">
+            <h2>Calamares Cevichería</h2>
+            <p>En línea • Cayma, Arequipa</p>
+        </div>
+    </div>
+
+    <div class="chat-messages" id="messages">
+        <div class="msg bot">
+            ¡Hola! Bienvenido a <strong>Calamares Cevichería</strong> en Cayma, Arequipa. 🌊<br>
+            ¿En qué te puedo ayudar hoy? Puedes preguntarme por nuestros platos marinos, piqueos, horarios o ubicación.
+            <div class="msg-time">Ahora</div>
+        </div>
+    </div>
+
+    <div class="typing" id="typing" style="padding: 0 20px;">Calamares está escribiendo...</div>
+
+    <form class="chat-input-area" id="chatForm">
+        <input type="text" class="chat-input" id="messageInput" placeholder="Escribe un mensaje..." autocomplete="off">
+        <button type="submit" class="btn-send">➤</button>
+    </form>
+</div>
+
+<script>
+    // Identificador persistente de cliente para esta pestaña
+    let clienteId = localStorage.getItem("calamares_cliente_id");
+    if (!clienteId) {
+        clienteId = "cliente_web_" + Math.random().toString(36).substring(2, 9);
+        localStorage.setItem("calamares_cliente_id", clienteId);
+    }
+
+    let sessionId = localStorage.getItem("calamares_session_id") || undefined;
+
+    const messagesContainer = document.getElementById("messages");
+    const chatForm = document.getElementById("chatForm");
+    const messageInput = document.getElementById("messageInput");
+    const typingIndicator = document.getElementById("typing");
+
+    function addMessage(text, sender) {
+        const msgDiv = document.createElement("div");
+        msgDiv.className = `msg ${sender}`;
+        const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        msgDiv.innerHTML = text.replace(/\n/g, "<br>") + `<div class="msg-time">${time}</div>`;
+        messagesContainer.appendChild(msgDiv);
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+
+    chatForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const texto = messageInput.value.trim();
+        if (!texto) return;
+
+        addMessage(texto, "user");
+        messageInput.value = "";
+        typingIndicator.style.display = "block";
+
+        try {
+            const res = await fetch("/home", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    cliente_id: clienteId,
+                    session_id: sessionId,
+                    mensaje: texto
+                })
+            });
+
+            const data = await res.json();
+            typingIndicator.style.display = "none";
+
+            if (data.success) {
+                sessionId = data.session_id;
+                localStorage.setItem("calamares_session_id", sessionId);
+                addMessage(data.respuesta_asistente, "bot");
+            } else {
+                addMessage("Lo siento, ocurrió un error: " + (data.error || "Intenta nuevamente."), "bot");
+            }
+        } catch (err) {
+            typingIndicator.style.display = "none";
+            addMessage("No se pudo conectar con el servidor. Verifica que esté activo con npm run dev.", "bot");
+        }
+    });
+</script>
+
+</body>
+</html>
+
