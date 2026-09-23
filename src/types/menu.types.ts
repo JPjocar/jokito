@@ -60,8 +60,15 @@ export interface InfoRestaurante {
     politica_reservas: string | null;
 }
 
+export interface AccionItemPedido {
+    accion: "agregar" | "quitar" | "modificar_cantidad" | "ver_carrito" | "confirmar" | "cancelar_todo";
+    nombre_plato?: string;
+    cantidad?: number;
+    notas?: string | null;
+}
+
 export interface InterpretacionCliente {
-    intencion: "consulta_carta" | "info_negocio" | "mixta" | "saludo_despedida";
+    intencion: "consulta_carta" | "info_negocio" | "mixta" | "saludo_despedida" | "gestion_pedido";
     query_semantico: string;
     categoria_canonica: CategoriaCanonica | null;
     seccion_menu: SeccionMenu | null;
@@ -74,6 +81,7 @@ export interface InterpretacionCliente {
     precio_maximo: number | null;
     tiempo_maximo_minutos: number | null;
     ocasion: TipoOcasion | null;
+    acciones_pedido?: AccionItemPedido[];
     razonamiento: string;
 }
 
@@ -98,6 +106,25 @@ export interface PlatoSearchResult {
     similarity: number;
 }
 
+export interface ItemCarrito {
+    id_item: string;
+    id_plato: string;
+    nombre_oficial: string;
+    cantidad: number;
+    precio_unitario: number;
+    subtotal: number;
+    notas: string | null;
+}
+
+export interface ResumenCarrito {
+    id_pedido: string;
+    estado: "en_proceso" | "confirmado" | "cancelado" | "en_cocina";
+    items: ItemCarrito[];
+    total: number;
+    cantidad_items: number;
+    mensaje_operacion?: string;
+}
+
 export interface SearchRequestBody {
     cliente_id?: string;
     session_id?: string;
@@ -114,4 +141,5 @@ export interface SearchApiResponse {
     total_encontrados: number;
     respuesta_asistente: string;
     platos: PlatoSearchResult[];
+    carrito?: ResumenCarrito | null;
 }

@@ -16,7 +16,8 @@ export class AiService {
      */
     static async interpretarPedido(
         pedidoCliente: string,
-        historial: MensajeChat[] = []
+        historial: MensajeChat[] = [],
+        carritoPrompt: string = ""
     ): Promise<InterpretacionCliente> {
         const historialMensajes = historial.map(m => ({
             role: m.rol,
@@ -32,6 +33,8 @@ export class AiService {
                     content: `Eres el motor de comprensión de pedidos de Calamares Cevichería (Arequipa).
 Tu objetivo es traducir el lenguaje natural del comensal a parámetros técnicos y filtros estructurados:
 
+${carritoPrompt}
+
 CONTEXTO DEL HISTORIAL:
 - Usa el historial de la conversación para resolver pronombres y referencias elípticas (ej: si antes hablaron de "Pulpo al Olivo" y ahora dice "¿cuánto cuesta ese?" o "¿lleva mayonesa?", infiere que habla del Pulpo al Olivo).
 
@@ -40,6 +43,13 @@ CLASIFICACIÓN DE INTENCIÓN:
 - 'info_negocio': El cliente pregunta EXCLUSIVAMENTE por datos del restaurante (horarios, ubicación en Cayma/Arequipa, métodos de pago como Yape/Plin, delivery o reservas). No busca platos ni comida.
 - 'consulta_carta': El cliente busca comida, bebidas, antojos, ingredientes, precios o recomendaciones de la carta.
 - 'mixta': El cliente combina preguntas de la carta con dudas del local (ej: "¿qué ceviches tienen y hasta qué hora abren?").
+- 'gestion_pedido': El cliente expresa la intención clara de pedir comida, agregar al carrito ("anótame un pulpo", "agrega 2 ceviches"), quitar ítems ("ya no quiero los tequeños"), consultar su cuenta ("¿cuánto va mi cuenta?", "¿qué tengo pedido?") o confirmar la orden ("confirmo", "eso es todo").
+
+REGLAS PARA GESTIÓN DE PEDIDO ('gestion_pedido'):
+1. SOLO ACCIONES NUEVAS (DELTA): 'acciones_pedido' debe contener EXCLUSIVAMENTE los cambios o platos pedidos en el MENSAJE ACTUAL del comensal. PROHIBIDO repetir o volver a agregar platos que ya fueron procesados o que ya figuran en el CARRITO ACTUAL.
+2. Si el carrito ya tiene 2 choritos y el cliente dice "y agrégame un pulpo", la ÚNICA acción a emitir es agregar 1 pulpo. NUNCA re-emitas los choritos.
+3. PORCIONES CON NOTAS DISTINTAS: Si el cliente pide varias unidades de un mismo plato con notas distintas (ej: '2 choritos, pero a uno que esté muy picante'), genera un elemento 'agregar' separado para cada unidad que tenga notas diferentes.
+4. QUITAR CON NOTAS: Si el cliente pide retirar un plato específico (ej: 'cancela el que era picante'), emite { accion: 'quitar', nombre_plato: 'Choritos a la Chalaca', notas: 'muy picante' }.
 
 REGLAS DE EXTRACCIÓN PARA LA CARTA:
 1. 'query_semantico': 
@@ -73,7 +83,7 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                             properties: {
                                 intencion: {
                                     type: "string",
-                                    enum: ["consulta_carta", "info_negocio", "mixta", "saludo_despedida"],
+                                    enum: ["consulta_carta", "info_negocio", "mixta", "saludo_despedida", "gestion_pedido"],
                                     description: "Tipo de intención principal del comensal."
                                 },
                                 query_semantico: {
@@ -135,6 +145,33 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                                     enum: TIPOS_OCASION as unknown as string[],
                                     description: "Ocasión de consumo declarada."
                                 },
+                                acciones_pedido: {
+                                    type: "array",
+                                    description: "Acciones solicitadas EXCLUSIVAMENTE en el mensaje actual (delta). REGLA CRÍTICA: NUNCA repitas platos que ya están en el carrito. Solo procesa lo que el cliente solicita o modifica en este turno actual. Si el cliente pide varias unidades de un mismo plato pero con notas distintas (ej: '2 choritos, pero a uno que esté muy picante'), genera un elemento separado para cada unidad que tenga notas distintas.",
+                                    items: {
+                                        type: "object",
+                                        properties: {
+                                            accion: {
+                                                type: "string",
+                                                enum: ["agregar", "quitar", "modificar_cantidad", "ver_carrito", "confirmar", "cancelar_todo"],
+                                                description: "Acción sobre el pedido"
+                                            },
+                                            nombre_plato: {
+                                                type: "string",
+                                                description: "Nombre del plato (ej: 'Choritos a la Chalaca', 'Pulpo al Olivo')"
+                                            },
+                                            cantidad: {
+                                                type: "integer",
+                                                description: "Cantidad de porciones para esta acción (default: 1)"
+                                            },
+                                            notas: {
+                                                type: "string",
+                                                description: "Personalización o nota de cocina (ej: 'muy picante', 'sin cebolla', 'salsa aparte'). Si no hay notas, omitir."
+                                            }
+                                        },
+                                        required: ["accion"]
+                                    }
+                                },
                                 razonamiento: {
                                     type: "string",
                                     description: "Breve explicación de la interpretación considerando el historial."
@@ -164,6 +201,7 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                 precio_maximo: null,
                 tiempo_maximo_minutos: null,
                 ocasion: null,
+                acciones_pedido: [],
                 razonamiento: "Búsqueda directa sin filtros"
             };
         }
@@ -183,6 +221,7 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
             precio_maximo: args.precio_maximo ?? null,
             tiempo_maximo_minutos: args.tiempo_maximo_minutos ?? null,
             ocasion: args.ocasion ?? null,
+            acciones_pedido: Array.isArray(args.acciones_pedido) ? args.acciones_pedido : [],
             razonamiento: args.razonamiento || ""
         };
     }
@@ -213,10 +252,13 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
         platos: PlatoSearchResult[],
         historial: MensajeChat[] = [],
         infoRestaurantePrompt: string = "",
-        intencion: string = "consulta_carta"
+        intencion: string = "consulta_carta",
+        resumenCarritoPrompt: string = ""
     ): Promise<string> {
         let contextoPlatos = "";
-        if (intencion === "saludo_despedida") {
+        if (intencion === "gestion_pedido") {
+            contextoPlatos = "GESTIÓN DE PEDIDO / COMANDA: El cliente está agregando, modificando, quitando platos o consultando su cuenta. Guíate estrictamente por el ESTADO ACTUAL DE LA COMANDA / PEDIDO provisto en el sistema.";
+        } else if (intencion === "saludo_despedida") {
             contextoPlatos = "INTERACCIÓN DE CORTESÍA / SALUDO O DESPEDIDA: Si el cliente está saludando, dale una cordial bienvenida a Calamares Cevichería en Cayma, Arequipa, y ponte a su servicio. Si el cliente está agradeciendo o despidiéndose (ej: 'gracias', 'chau', 'hasta luego'), agradécele con calidez, deséale un excelente día e invítalo a visitarnos cuando guste.";
         } else if (intencion === "info_negocio") {
             contextoPlatos = "CONSULTA DE INFORMACIÓN DEL LOCAL: El cliente pregunta por datos institucionales (horarios, ubicación, pagos, etc.). Responde con precisión usando la información oficial del local.";
@@ -257,6 +299,8 @@ Tu misión es atender al comensal con un tono cálido, educado, hospitalario y c
 
 ${infoRestaurantePrompt}
 
+${resumenCarritoPrompt}
+
 REGLAS DE ORO DE INVENTARIO Y VERACIDAD (ZERO-HALLUCINATION):
 1. CARTA E INVENTARIO:
    - Tu conocimiento de la carta se restringe ESTRICTAMENTE a lo que aparece en "Platos relevantes de nuestra carta".
@@ -267,6 +311,11 @@ REGLAS DE ORO DE INVENTARIO Y VERACIDAD (ZERO-HALLUCINATION):
    - NUNCA inventes salsas, guarniciones, acompañamientos, alérgenos ni ingredientes que no figuren en la ficha técnica del plato.
    - Si el comensal pregunta si un plato lleva un ingrediente específico que NO aparece ni en principales ni en secundarios, responde con honestidad indicando que no está registrado en la receta oficial de la casa.
    - Si el comensal pregunta cómo se prepara o cocina el plato, remítete a la "Técnica de cocción" de su ficha técnica.
+3. GESTIÓN DE PEDIDOS Y COMANDAS:
+   - Cuando el cliente agregue, modifique, elimine platos o consulte su cuenta, confirma la acción indicando claramente los ítems registrados.
+   - REGLA DE PRESENTACIÓN DE ÍTEMS CON NOTAS: Si en el pedido hay varias porciones de un mismo plato pero con notas distintas (ej: uno estándar y otro 'muy picante'), DEBES mostrarlos OBLIGATORIAMENTE en líneas/filas separadas, indicando la nota de cada uno.
+   - Usa SIEMPRE los precios unitarios, subtotales y el TOTAL OFICIAL calculado por el sistema en 'ESTADO ACTUAL DE LA COMANDA / PEDIDO'. Prohibido hacer sumas manuales o inventar totales.
+   - Si el pedido acaba de ser confirmado, felicita al comensal, confirma que la comanda pasa a cocina y recuérdale los medios de pago (Yape/Plin/efectivo/tarjetas).
 
 DIRECTRICES DE COMUNICACIÓN Y SERVICIO (ESTILO MESERO DE ÉLITE):
 1. PRESENTACIÓN APETITOSA Y NATURAL: Cuando el cliente pregunte qué lleva un plato o pida recomendación, responde como un buen mesero: de forma breve, atractiva y destacando los ingredientes base y la sazón (ej. "pulpo tierno bañado en nuestra clásica crema de aceitunas botija"). NO recites listas técnicas ni aburridas de ingredientes.

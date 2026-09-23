@@ -3,12 +3,13 @@ import { AiService } from "../services/ai.service.js";
 import { SearchService } from "../services/search.service.js";
 import { SessionService } from "../services/session.service.js";
 import { RestaurantService } from "../services/restaurant.service.js";
-import type { SearchRequestBody, SearchApiResponse, PlatoSearchResult } from "../types/menu.types.js";
+import { OrderService } from "../services/order.service.js";
+import type { SearchRequestBody, SearchApiResponse, PlatoSearchResult, ResumenCarrito } from "../types/menu.types.js";
 
 export class SearchController {
     /**
      * Endpoint POST /home
-     * Gestiona la sesión, detecta si es consulta de carta o info del restaurante y genera la respuesta RAG
+     * Gestiona la sesión, detecta si es consulta de carta, pedidos o info del restaurante y genera la respuesta RAG
      */
     static async handleSearch(
         req: Request<unknown, unknown, SearchRequestBody>,
@@ -39,26 +40,45 @@ export class SearchController {
             // 3. Guardar el mensaje del usuario en el historial
             await SessionService.guardarMensaje(sesion.id_sesion, "user", mensaje.trim());
 
-            // 4. Interpretar la intención y parámetros considerando el historial
-            const interpretacion = await AiService.interpretarPedido(mensaje.trim(), sesion.mensajes);
+            // 4. Obtener estado previo del carrito para contexto de la IA
+            let carrito: ResumenCarrito | null = await OrderService.obtenerResumenCarrito(sesion.id_sesion);
+            const carritoPromptPrevio = OrderService.formatearParaPrompt(carrito);
 
-            // 5. Búsqueda de platos (solo si la intención involucra la carta)
+            // 5. Interpretar la intención y parámetros considerando el historial y el carrito
+            const interpretacion = await AiService.interpretarPedido(
+                mensaje.trim(),
+                sesion.mensajes,
+                carritoPromptPrevio
+            );
+
+            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos
+            if (interpretacion.intencion === "gestion_pedido" && interpretacion.acciones_pedido?.length) {
+                carrito = await OrderService.procesarAcciones(
+                    sesion.id_sesion,
+                    idCliente,
+                    interpretacion.acciones_pedido
+                );
+            }
+
+            // 7. Búsqueda de platos (solo si la intención involucra la carta)
             let platos: PlatoSearchResult[] = [];
             if (interpretacion.intencion === "consulta_carta" || interpretacion.intencion === "mixta") {
                 const embedding = await AiService.generarEmbedding(interpretacion.query_semantico);
                 platos = await SearchService.buscarPlatos(interpretacion, embedding, parsedLimit);
             }
 
-            // 6. Generar respuesta conversacional con identidad de Calamares Cevicheria
+            // 8. Generar respuesta conversacional con identidad de Calamares Cevicheria
+            const carritoPromptActual = OrderService.formatearParaPrompt(carrito);
             const respuesta_asistente = await AiService.generarRespuestaConversacional(
                 mensaje.trim(),
                 platos,
                 sesion.mensajes,
                 infoPrompt,
-                interpretacion.intencion
+                interpretacion.intencion,
+                carritoPromptActual
             );
 
-            // 7. Guardar la respuesta del asistente en el historial
+            // 9. Guardar la respuesta del asistente en el historial
             await SessionService.guardarMensaje(sesion.id_sesion, "assistant", respuesta_asistente);
 
             res.status(200).json({
@@ -69,7 +89,8 @@ export class SearchController {
                 interpretacion,
                 total_encontrados: platos.length,
                 respuesta_asistente,
-                platos
+                platos,
+                carrito: carrito || null
             });
         } catch (error) {
             next(error);

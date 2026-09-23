@@ -3,6 +3,7 @@ import { AiService } from "./src/services/ai.service.js";
 import { SearchService } from "./src/services/search.service.js";
 import { SessionService } from "./src/services/session.service.js";
 import { RestaurantService } from "./src/services/restaurant.service.js";
+import { OrderService } from "./src/services/order.service.js";
 import { pool } from "./src/config/db.js";
 import type { PlatoSearchResult } from "./src/types/menu.types.js";
 
@@ -47,26 +48,37 @@ function promptUser() {
             // 3. Guardar mensaje del usuario
             await SessionService.guardarMensaje(sesion.id_sesion, "user", mensaje);
 
-            // 4. Interpretar con LLM pasando el historial previo
-            const interpretacion = await AiService.interpretarPedido(mensaje, sesion.mensajes);
+            // 4. Obtener estado previo del carrito para contexto de la IA
+            let carrito = await OrderService.obtenerResumenCarrito(sesion.id_sesion);
+            const carritoPromptPrevio = OrderService.formatearParaPrompt(carrito);
 
-            // 5. Búsqueda de platos (solo si corresponde a la carta)
+            // 5. Interpretar con LLM pasando el historial previo y el carrito
+            const interpretacion = await AiService.interpretarPedido(mensaje, sesion.mensajes, carritoPromptPrevio);
+
+            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos
+            if (interpretacion.intencion === "gestion_pedido" && interpretacion.acciones_pedido?.length) {
+                carrito = await OrderService.procesarAcciones(sesion.id_sesion, clienteId, interpretacion.acciones_pedido);
+            }
+
+            // 7. Búsqueda de platos (solo si corresponde a la carta)
             let platos: PlatoSearchResult[] = [];
             if (interpretacion.intencion === "consulta_carta" || interpretacion.intencion === "mixta") {
                 const embedding = await AiService.generarEmbedding(interpretacion.query_semantico);
                 platos = await SearchService.buscarPlatos(interpretacion, embedding, 3);
             }
 
-            // 6. Generar respuesta conversacional
+            // 8. Generar respuesta conversacional
+            const carritoPromptActual = OrderService.formatearParaPrompt(carrito);
             const respuesta = await AiService.generarRespuestaConversacional(
                 mensaje,
                 platos,
                 sesion.mensajes,
                 infoPrompt,
-                interpretacion.intencion
+                interpretacion.intencion,
+                carritoPromptActual
             );
 
-            // 7. Guardar respuesta del asistente
+            // 9. Guardar respuesta del asistente
             await SessionService.guardarMensaje(sesion.id_sesion, "assistant", respuesta);
 
             console.log(`\n🤖 Calamares: ${respuesta}\n`);
