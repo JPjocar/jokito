@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import "dotenv/config";
 import { searchRouter } from "./src/routes/search.routes.js";
+import { dishRouter } from "./src/routes/dish.routes.js";
 import { pool } from "./src/config/db.js";
 
 const app = express();
@@ -16,8 +17,14 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
     next();
 });
 
-// Rutas principales
+// Rutas de API y administración
 app.use("/", searchRouter);
+app.use("/api", dishRouter);
+
+// Ruta directa para el panel de administración
+app.get("/admin", (_req: Request, res: Response) => {
+    res.sendFile("admin.html", { root: "public" });
+});
 
 // Healthcheck
 app.get("/health", (_req: Request, res: Response) => {

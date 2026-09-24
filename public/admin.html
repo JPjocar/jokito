@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calamares Cevichería - Gestión de Carta & IA</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        ocean: {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            500: '#0284c7',
+                            600: '#0369a1',
+                            700: '#075985',
+                            800: '#0c4a6e',
+                            900: '#082f49'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .pill-check:checked + label {
+            background-color: #0284c7;
+            color: #ffffff;
+            border-color: #0284c7;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans">
+
+    <!-- Header Principal -->
+    <header class="bg-ocean-900 text-white shadow-md sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center space-x-3">
+                <span class="text-3xl">🐟</span>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight">Calamares Cevichería</h1>
+                    <p class="text-xs text-ocean-100">Cayma, Arequipa • Panel de Carta & Vectorización IA</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2 sm:space-x-4">
+                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    IA & PostgreSQL Activo
+                </span>
+                <a href="/index.html" target="_blank" class="inline-flex items-center px-3 py-1.5 border border-ocean-500 text-xs font-semibold rounded-lg text-ocean-100 hover:bg-ocean-800 transition">
+                    Probar Chat ↗
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Barra de Navegación por Pestañas -->
+    <div class="bg-white border-b border-slate-200">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex space-x-4 sm:space-x-8">
+            <button id="tabBtnCrear" onclick="cambiarTab('crear')" class="py-3 px-2 border-b-2 border-ocean-600 text-ocean-700 font-bold text-sm inline-flex items-center gap-2">
+                <span>➕</span> Crear Nuevo Plato
+            </button>
+            <button id="tabBtnListar" onclick="cambiarTab('listar')" class="py-3 px-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm inline-flex items-center gap-2">
+                <span>📋</span> Carta Activa <span id="badgeTotalPlatos" class="ml-1 text-xs bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-bold">0</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Contenedor Principal -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
+
+        <!-- ========================================== -->
+        <!-- PESTAÑA 1: CREAR NUEVO PLATO               -->
+        <!-- ========================================== -->
+        <div id="vistaCrear">
+            <form id="formCrearPlato" onsubmit="guardarPlato(event)" class="space-y-6">
+
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+                    <!-- Columna Izquierda: Información Principal & Clasificación (8 cols) -->
+                    <div class="lg:col-span-8 space-y-6">
+
+                        <!-- Card 1: Datos Básicos -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
+                            <h2 class="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                <span class="text-ocean-600">🏷️</span> Datos Principales y Venta
+                            </h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div class="sm:col-span-2">
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Nombre Oficial del Plato / Bebida *</label>
+                                    <input type="text" id="nombre_oficial" required placeholder="Ej: Ceviche Mixto Tradicional" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-ocean-500 focus:bg-white outline-none transition">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Precio en Soles (S/) *</label>
+                                    <div class="relative">
+                                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500 text-sm font-bold">S/</span>
+                                        <input type="number" id="precio" step="0.50" min="0" required placeholder="35.00" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-ocean-500 focus:bg-white outline-none font-bold text-emerald-600">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Tiempo de Preparación (Minutos)</label>
+                                    <input type="number" id="tiempo_prep" min="1" max="180" value="15" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-ocean-500 focus:bg-white outline-none">
+                                </div>
+                                <div class="sm:col-span-2">
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Sinónimos y Alias de Búsqueda (separados por coma)</label>
+                                    <input type="text" id="alias_busqueda" placeholder="Ej: cevichito mixto, mariscos con pescado, ceviche especial" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-ocean-500 focus:bg-white outline-none">
+                                    <p class="text-xs text-slate-400 mt-1">Permite que el comensal encuentre el plato aunque use jerga o términos coloquiales.</p>
+                                </div>
+                                <div class="sm:col-span-2 pt-2 flex items-center justify-between border-t border-slate-100">
+                                    <div>
+                                        <span class="text-sm font-semibold text-slate-800">Disponible para la venta activa</span>
+                                        <p class="text-xs text-slate-500">Si se desactiva, el bot informará que el plato está agotado temporalmente.</p>
+                                    </div>
+                                    <label class="relative inline-flex items-center cursor-pointer">
+                                        <input type="checkbox" id="disponible_venta" checked class="sr-only peer">
+                                        <div class="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Card 2: Categoría y Sección de Carta -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
+                            <h2 class="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
+                                <span class="text-ocean-600">📂</span> Clasificación en la Carta
+                            </h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Categoría Canónica *</label>
+                                    <select id="categoria_id" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-medium text-slate-800 focus:ring-2 focus:ring-ocean-500 outline-none">
+                                        <option value="">Cargando categorías...</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1">Sección de la Carta</label>
+                                    <select id="seccion_id" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-medium text-slate-800 focus:ring-2 focus:ring-ocean-500 outline-none">
+                                        <option value="">(Ninguna o General)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Card 3: Perfil Culinario, Sabores, Técnicas -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-5">
+                            <h2 class="text-base font-bold text-slate-900 mb-2 flex items-center gap-2">
+                                <span class="text-ocean-600">🌶️</span> Perfil Sensorial y Culinario
+                            </h2>
+
+                            <!-- Picante y Temperatura -->
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Nivel de Picor</label>
+                                    <div class="grid grid-cols-4 gap-2 text-center text-xs font-semibold" id="selectorPicante">
+                                        <button type="button" onclick="seleccionarPicante(0)" id="picante_0" class="py-2 px-1 border-2 border-ocean-600 bg-ocean-50 text-ocean-800 rounded-lg transition">0<br><span class="text-[10px] font-normal">Sin picante</span></button>
+                                        <button type="button" onclick="seleccionarPicante(1)" id="picante_1" class="py-2 px-1 border border-slate-200 text-slate-600 rounded-lg transition hover:bg-slate-50">🌶️ 1<br><span class="text-[10px] font-normal">Suave</span></button>
+                                        <button type="button" onclick="seleccionarPicante(2)" id="picante_2" class="py-2 px-1 border border-slate-200 text-slate-600 rounded-lg transition hover:bg-slate-50">🌶️🌶️ 2<br><span class="text-[10px] font-normal">Medio</span></button>
+                                        <button type="button" onclick="seleccionarPicante(3)" id="picante_3" class="py-2 px-1 border border-slate-200 text-slate-600 rounded-lg transition hover:bg-slate-50">🔥 3<br><span class="text-[10px] font-normal">Intenso</span></button>
+                                    </div>
+                                    <input type="hidden" id="nivel_picante_val" value="0">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Temperatura de Servicio</label>
+                                    <select id="temperatura" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm outline-none">
+                                        <option value="frío" selected>Frío ❄️</option>
+                                        <option value="caliente">Caliente 🔥</option>
+                                        <option value="tibio">Tibio 🍲</option>
+                                        <option value="helado">Helado 🧊</option>
+                                        <option value="ambiente">Ambiente 🍽️</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- Opciones Dietéticas -->
+                            <div class="flex flex-wrap gap-4 pt-2">
+                                <label class="inline-flex items-center text-sm font-semibold text-slate-700 cursor-pointer">
+                                    <input type="checkbox" id="es_vegetariano" class="w-4 h-4 text-ocean-600 rounded border-slate-300 focus:ring-ocean-500 mr-2">
+                                    🌱 Vegetariano
+                                </label>
+                                <label class="inline-flex items-center text-sm font-semibold text-slate-700 cursor-pointer">
+                                    <input type="checkbox" id="es_vegano" class="w-4 h-4 text-ocean-600 rounded border-slate-300 focus:ring-ocean-500 mr-2">
+                                    🌿 100% Vegano
+                                </label>
+                            </div>
+
+                            <!-- Pills: Sabores -->
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Sabores Predominantes</label>
+                                <div class="flex flex-wrap gap-2" id="contenedorSabores">
+                                    <!-- Pills dinámicas de sabores -->
+                                </div>
+                            </div>
+
+                            <!-- Pills: Texturas -->
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Texturas</label>
+                                <div class="flex flex-wrap gap-2" id="contenedorTexturas">
+                                    <!-- Pills dinámicas de texturas -->
+                                </div>
+                            </div>
+
+                            <!-- Pills: Técnicas -->
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Técnicas Culinarias</label>
+                                <div class="flex flex-wrap gap-2" id="contenedorTecnicas">
+                                    <!-- Pills dinámicas de tecnicas -->
+                                </div>
+                            </div>
+
+                            <!-- Pills: Ocasiones -->
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 uppercase mb-1.5">Ocasión de Consumo</label>
+                                <div class="flex flex-wrap gap-2" id="contenedorOcasiones">
+                                    <!-- Pills dinámicas de ocasiones -->
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Card 4: Ingredientes y Alérgenos Dinámicos -->
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
+                            <div class="flex justify-between items-center mb-3">
+                                <div>
+                                    <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                                        <span class="text-ocean-600">🥑</span> Ingredientes & Alérgenos
+                                    </h2>
+                                    <p class="text-xs text-slate-500">Distingue entre ingredientes base y acompañamientos para respuestas precisas.</p>
+                                </div>
+                                <button type="button" onclick="agregarFilaIngrediente()" class="inline-flex items-center px-3 py-1.5 text-xs font-bold rounded-lg bg-ocean-50 text-ocean-700 hover:bg-ocean-100 border border-ocean-200 transition">
+                                    + Agregar
+                                </button>
+                            </div>
+
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left text-xs">
+                                    <thead>
+                                        <tr class="border-b border-slate-200 text-slate-500 uppercase font-semibold">
+                                            <th class="py-2 px-2">Ingrediente</th>
+                                            <th class="py-2 px-2 w-36">Tipo</th>
+                                            <th class="py-2 px-2 w-44">Alérgeno Declarado</th>
+                                            <th class="py-2 px-2 w-10 text-center"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="listaIngredientes" class="divide-y divide-slate-100">
+                                        <!-- Filas dinámicas -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- Columna Derecha: Acción y Resumen de Vectorización (4 cols) -->
+                    <div class="lg:col-span-4 space-y-6">
+                        
+                        <div class="bg-gradient-to-br from-ocean-900 to-slate-900 text-white rounded-xl shadow-md p-6 sticky top-24 space-y-5">
+                            <div class="flex items-center space-x-2">
+                                <span class="text-2xl">⚡</span>
+                                <h3 class="text-base font-bold">Publicación Automática</h3>
+                            </div>
+                            
+                            <p class="text-xs text-slate-300 leading-relaxed">
+                                Al guardar este plato, el sistema generará automáticamente su <strong>vector embedding de 1536 dimensiones</strong> con OpenAI y lo registrará en la base de datos de PostgreSQL con índice HNSW.
+                            </p>
+
+                            <div class="bg-white/10 rounded-lg p-3.5 border border-white/10 text-xs space-y-2">
+                                <div class="flex items-center text-emerald-300 font-semibold gap-1.5">
+                                    <span>✓</span> Zero-Hallucination Guardrail
+                                </div>
+                                <div class="flex items-center text-emerald-300 font-semibold gap-1.5">
+                                    <span>✓</span> Disponibilidad en WhatsApp al instante
+                                </div>
+                                <div class="flex items-center text-emerald-300 font-semibold gap-1.5">
+                                    <span>✓</span> Control médico de alérgenos
+                                </div>
+                            </div>
+
+                            <button type="submit" id="btnGuardar" class="w-full py-3.5 px-4 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm rounded-xl shadow-lg hover:shadow-emerald-500/30 transition flex justify-center items-center gap-2">
+                                <span id="btnGuardarTexto">Guardar y Vectorizar Plato</span>
+                                <span id="btnSpinner" class="hidden animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
+                            </button>
+
+                            <p class="text-[11px] text-slate-400 text-center">
+                                Calamares Cevichería • Arequipa
+                            </p>
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </form>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- PESTAÑA 2: CARTA ACTIVA                    -->
+        <!-- ========================================== -->
+        <div id="vistaListar" class="hidden space-y-6">
+
+            <!-- Filtros de Búsqueda -->
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-5 flex flex-wrap gap-4 items-center justify-between">
+                <div class="flex-1 min-w-[240px]">
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">🔍</span>
+                        <input type="text" id="filtroTexto" oninput="filtrarPlatos()" placeholder="Buscar por nombre, ingrediente o sabor..." class="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-ocean-500 outline-none">
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <select id="filtroCategoria" onchange="filtrarPlatos()" class="px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 outline-none">
+                        <option value="">Todas las categorías</option>
+                    </select>
+                    <button onclick="cargarPlatos()" class="px-3 py-2 text-sm bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg border border-slate-300 transition">
+                        ↻ Refrescar
+                    </button>
+                </div>
+            </div>
+
+            <!-- Grid de Platos -->
+            <div id="gridPlatos" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <!-- Tarjetas de platos renderizadas dinámicamente -->
+            </div>
+
+            <div id="sinPlatos" class="hidden text-center py-12 bg-white rounded-xl border border-slate-200 p-6">
+                <span class="text-4xl">🐟</span>
+                <h3 class="text-base font-bold text-slate-800 mt-2">No se encontraron platos</h3>
+                <p class="text-xs text-slate-500 mt-1">Prueba con otro término de búsqueda o crea uno nuevo en la pestaña superior.</p>
+            </div>
+
+        </div>
+
+    </main>
+
+    <!-- Notificaciones Toast -->
+    <div id="toast" class="fixed bottom-6 right-6 max-w-sm bg-slate-900 text-white px-5 py-3.5 rounded-xl shadow-2xl border border-slate-700 hidden transform transition-all duration-300 z-50 flex items-center space-x-3">
+        <span id="toastIcon" class="text-xl">✅</span>
+        <span id="toastMsg" class="text-sm font-medium"></span>
+    </div>
+
+    <!-- Script del Frontend -->
+    <script>
+        let METADATA = null;
+        let PLATOS_CACHE = [];
+
+        // Inicialización al cargar la página
+        document.addEventListener("DOMContentLoaded", async () => {
+            await cargarMetadata();
+            await cargarPlatos();
+            agregarFilaIngrediente("Pescado fresco del día", true, "pescado");
+            agregarFilaIngrediente("Jugo de limón sutil", true, "ninguno");
+            agregarFilaIngrediente("Cebolla roja", true, "ninguno");
+            agregarFilaIngrediente("Choclo y camote", false, "ninguno");
+        });
+
+        // Alternar pestañas
+        function cambiarTab(tab) {
+            const vCrear = document.getElementById("vistaCrear");
+            const vListar = document.getElementById("vistaListar");
+            const btnCrear = document.getElementById("tabBtnCrear");
+            const btnListar = document.getElementById("tabBtnListar");
+
+            if (tab === "crear") {
+                vCrear.classList.remove("hidden");
+                vListar.classList.add("hidden");
+                btnCrear.className = "py-3 px-2 border-b-2 border-ocean-600 text-ocean-700 font-bold text-sm inline-flex items-center gap-2";
+                btnListar.className = "py-3 px-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm inline-flex items-center gap-2";
+            } else {
+                vCrear.classList.add("hidden");
+                vListar.classList.remove("hidden");
+                btnListar.className = "py-3 px-2 border-b-2 border-ocean-600 text-ocean-700 font-bold text-sm inline-flex items-center gap-2";
+                btnCrear.className = "py-3 px-2 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm inline-flex items-center gap-2";
+            }
+        }
+
+        // Cargar Metadatos desde la API
+        async function cargarMetadata() {
+            try {
+                const res = await fetch("/api/platos/metadata");
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error);
+
+                METADATA = data.metadata;
+
+                // Poblar selects
+                const selCat = document.getElementById("categoria_id");
+                const selFiltroCat = document.getElementById("filtroCategoria");
+                selCat.innerHTML = `<option value="">Selecciona categoría *</option>` + 
+                    METADATA.categorias.map(c => `<option value="${c.id_categoria}">${c.nombre.toUpperCase()}</option>`).join("");
+                
+                selFiltroCat.innerHTML = `<option value="">Todas las categorías</option>` + 
+                    METADATA.categorias.map(c => `<option value="${c.nombre}">${c.nombre.toUpperCase()}</option>`).join("");
+
+                const selSec = document.getElementById("seccion_id");
+                selSec.innerHTML = `<option value="">(Ninguna o General)</option>` + 
+                    METADATA.secciones.map(s => `<option value="${s.id_seccion}">${s.nombre.toUpperCase()}</option>`).join("");
+
+                // Renderizar Pills
+                renderPills("contenedorSabores", METADATA.sabores, "sabor");
+                renderPills("contenedorTexturas", METADATA.texturas, "textura");
+                renderPills("contenedorTecnicas", METADATA.tecnicas, "tecnica");
+                renderPills("contenedorOcasiones", METADATA.ocasiones, "ocasion");
+
+            } catch (err) {
+                mostrarToast("❌ Error cargando metadatos: " + err.message, true);
+            }
+        }
+
+        // Renderizar pills seleccionables
+        function renderPills(containerId, items, grupo) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = items.map((item, idx) => `
+                <label class="inline-flex items-center cursor-pointer">
+                    <input type="checkbox" name="${grupo}" value="${item}" class="sr-only pill-check">
+                    <span class="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-full border border-slate-300 select-none transition">
+                        ${item}
+                    </span>
+                </label>
+            `).join("");
+        }
+
+        // Selector visual de nivel de picante
+        function seleccionarPicante(nivel) {
+            document.getElementById("nivel_picante_val").value = nivel;
+            for (let i = 0; i <= 3; i++) {
+                const btn = document.getElementById(`picante_${i}`);
+                if (i === nivel) {
+                    btn.className = "py-2 px-1 border-2 border-ocean-600 bg-ocean-50 text-ocean-800 rounded-lg transition font-bold";
+                } else {
+                    btn.className = "py-2 px-1 border border-slate-200 text-slate-600 rounded-lg transition hover:bg-slate-50";
+                }
+            }
+        }
+
+        // Agregar fila de ingrediente dinámico
+        function agregarFilaIngrediente(nombre = "", esPrincipal = true, alergeno = "ninguno") {
+            const tbody = document.getElementById("listaIngredientes");
+            const tr = document.createElement("tr");
+            tr.className = "hover:bg-slate-50";
+            
+            const opcionesAlergenos = (METADATA?.alergenos || ["ninguno", "mariscos", "pescado", "gluten", "lacteos", "huevo", "soya", "frutos_secos"])
+                .map(a => `<option value="${a}" ${a === alergeno ? "selected" : ""}>${a}</option>`).join("");
+
+            tr.innerHTML = `
+                <td class="py-2 px-2">
+                    <input type="text" value="${nombre}" placeholder="Nombre del ingrediente..." class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs outline-none focus:bg-white ingrediente-nombre">
+                </td>
+                <td class="py-2 px-2">
+                    <select class="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs outline-none ingrediente-tipo">
+                        <option value="true" ${esPrincipal ? "selected" : ""}>Principal (Base)</option>
+                        <option value="false" ${!esPrincipal ? "selected" : ""}>Acompañamiento</option>
+                    </select>
+                </td>
+                <td class="py-2 px-2">
+                    <select class="w-full px-2 py-1.5 bg-slate-50 border border-slate-300 rounded text-xs outline-none ingrediente-alergeno">
+                        ${opcionesAlergenos}
+                    </select>
+                </td>
+                <td class="py-2 px-2 text-center">
+                    <button type="button" onclick="this.closest('tr').remove()" class="text-rose-500 hover:text-rose-700 font-bold p-1">✕</button>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        }
+
+        // Guardar plato y vectorizar
+        async function guardarPlato(e) {
+            e.preventDefault();
+
+            const btn = document.getElementById("btnGuardar");
+            const btnTexto = document.getElementById("btnGuardarTexto");
+            const spinner = document.getElementById("btnSpinner");
+
+            // Recopilar arrays de pills
+            const getValoresPills = (nombre) => {
+                return Array.from(document.querySelectorAll(`input[name="${nombre}"]:checked`)).map(cb => cb.value);
+            };
+
+            // Recopilar ingredientes
+            const filasIngredientes = document.querySelectorAll("#listaIngredientes tr");
+            const ingredientes = [];
+            filasIngredientes.forEach(f => {
+                const nom = f.querySelector(".ingrediente-nombre")?.value?.trim();
+                const esPrin = f.querySelector(".ingrediente-tipo")?.value === "true";
+                const al = f.querySelector(".ingrediente-alergeno")?.value || "ninguno";
+                if (nom) {
+                    ingredientes.push({ nombre: nom, es_principal: esPrin, alergeno: al });
+                }
+            });
+
+            // Recopilar alias
+            const aliasInput = document.getElementById("alias_busqueda").value;
+            const alias_busqueda = aliasInput ? aliasInput.split(",").map(a => a.trim()).filter(a => a.length > 0) : [];
+
+            const payload = {
+                nombre_oficial: document.getElementById("nombre_oficial").value.trim(),
+                precio: Number(document.getElementById("precio").value),
+                tiempo_preparacion_minutos: Number(document.getElementById("tiempo_prep").value),
+                disponible_venta: document.getElementById("disponible_venta").checked,
+                id_categoria: Number(document.getElementById("categoria_id").value),
+                id_seccion: document.getElementById("seccion_id").value ? Number(document.getElementById("seccion_id").value) : null,
+                nivel_picante: Number(document.getElementById("nivel_picante_val").value),
+                temperatura: document.getElementById("temperatura").value,
+                es_vegetariano: document.getElementById("es_vegetariano").checked,
+                es_vegano: document.getElementById("es_vegano").checked,
+                sabores: getValoresPills("sabor"),
+                texturas: getValoresPills("textura"),
+                tecnicas: getValoresPills("tecnica"),
+                ocasiones: getValoresPills("ocasion"),
+                alias_busqueda,
+                ingredientes
+            };
+
+            try {
+                btn.disabled = true;
+                btnTexto.innerText = "Vectorizando con IA...";
+                spinner.classList.remove("hidden");
+
+                const res = await fetch("/api/platos", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error);
+
+                mostrarToast(`✨ Plato "${data.plato.nombre_oficial}" creado y vectorizado exitosamente.`);
+
+                // Limpiar formulario
+                document.getElementById("formCrearPlato").reset();
+                seleccionarPicante(0);
+                document.querySelectorAll(".pill-check").forEach(cb => cb.checked = false);
+
+                // Recargar catálogo y cambiar a pestaña de carta
+                await cargarPlatos();
+                cambiarTab("listar");
+
+            } catch (err) {
+                mostrarToast("❌ " + err.message, true);
+            } finally {
+                btn.disabled = false;
+                btnTexto.innerText = "Guardar y Vectorizar Plato";
+                spinner.classList.add("hidden");
+            }
+        }
+
+        // Cargar y renderizar la lista de platos
+        async function cargarPlatos() {
+            try {
+                const res = await fetch("/api/platos");
+                const data = await res.json();
+                if (!data.success) throw new Error(data.error);
+
+                PLATOS_CACHE = data.platos;
+                document.getElementById("badgeTotalPlatos").innerText = PLATOS_CACHE.length;
+                renderizarCardsPlatos(PLATOS_CACHE);
+            } catch (err) {
+                console.error("Error al cargar platos:", err);
+            }
+        }
+
+        // Renderizar tarjetas de platos
+        function renderizarCardsPlatos(platos) {
+            const grid = document.getElementById("gridPlatos");
+            const sinPlatos = document.getElementById("sinPlatos");
+
+            if (platos.length === 0) {
+                grid.innerHTML = "";
+                sinPlatos.classList.remove("hidden");
+                return;
+            }
+
+            sinPlatos.classList.add("hidden");
+
+            grid.innerHTML = platos.map(p => {
+                const picanteEmojis = p.nivel_picante > 0 ? "🌶️".repeat(p.nivel_picante) : "Sin picante";
+                const alergenosBadges = (p.alergenos || []).map(a => 
+                    `<span class="px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-[10px] font-bold uppercase">⚠️ ${a}</span>`
+                ).join(" ");
+
+                const principalesStr = (p.principales || []).join(", ") || "No especificados";
+                const secundariosStr = (p.secundarios || []).length > 0 ? (p.secundarios || []).join(", ") : null;
+
+                return `
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden hover:shadow-md transition flex flex-col justify-between">
+                        <div class="p-5 space-y-3">
+                            <div class="flex justify-between items-start gap-2">
+                                <div>
+                                    <span class="inline-block px-2.5 py-0.5 bg-ocean-50 text-ocean-700 text-[10px] font-bold rounded-md uppercase tracking-wider mb-1">
+                                        ${p.categoria || 'General'} ${p.seccion ? '• ' + p.seccion : ''}
+                                    </span>
+                                    <h3 class="text-base font-bold text-slate-900 leading-snug">${p.nombre_oficial}</h3>
+                                </div>
+                                <span class="text-lg font-black text-emerald-600 shrink-0">
+                                    S/ ${Number(p.precio).toFixed(2)}
+                                </span>
+                            </div>
+
+                            <p class="text-xs text-slate-600 leading-relaxed">
+                                <strong class="text-slate-700">Base:</strong> ${principalesStr}
+                            </p>
+                            ${secundariosStr ? `<p class="text-[11px] text-slate-500"><strong class="text-slate-600">Guarnición:</strong> ${secundariosStr}</p>` : ''}
+
+                            <div class="flex flex-wrap gap-1.5 pt-1">
+                                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-semibold">${picanteEmojis}</span>
+                                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-semibold">${p.temperatura}</span>
+                                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-semibold">⏱️ ${p.tiempo_preparacion_minutos} min</span>
+                                ${p.es_vegetariano ? '<span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">🌱 Veggie</span>' : ''}
+                            </div>
+
+                            ${alergenosBadges ? `<div class="flex flex-wrap gap-1 pt-1">${alergenosBadges}</div>` : ''}
+                        </div>
+
+                        <div class="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-between items-center text-xs">
+                            <span class="flex items-center gap-1.5 text-emerald-700 font-semibold text-[11px]">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                Vectorizado HNSW
+                            </span>
+                            <span class="${p.disponible_venta ? 'text-slate-600' : 'text-rose-500 font-bold'} text-[11px]">
+                                ${p.disponible_venta ? 'Disponible' : 'Agotado'}
+                            </span>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        // Filtro en tiempo real
+        function filtrarPlatos() {
+            const texto = document.getElementById("filtroTexto").value.toLowerCase();
+            const cat = document.getElementById("filtroCategoria").value.toLowerCase();
+
+            const filtrados = PLATOS_CACHE.filter(p => {
+                const matchTexto = !texto || 
+                    p.nombre_oficial.toLowerCase().includes(texto) ||
+                    (p.principales && p.principales.some(ing => ing.toLowerCase().includes(texto))) ||
+                    (p.alias_busqueda && p.alias_busqueda.some(a => a.toLowerCase().includes(texto)));
+                
+                const matchCat = !cat || (p.categoria && p.categoria.toLowerCase() === cat);
+
+                return matchTexto && matchCat;
+            });
+
+            renderizarCardsPlatos(filtrados);
+        }
+
+        // Mostrar notificación Toast
+        function mostrarToast(mensaje, esError = false) {
+            const toast = document.getElementById("toast");
+            const toastMsg = document.getElementById("toastMsg");
+            const toastIcon = document.getElementById("toastIcon");
+
+            toastMsg.innerText = mensaje;
+            toastIcon.innerText = esError ? "⚠️" : "✅";
+            toast.className = esError 
+                ? "fixed bottom-6 right-6 max-w-sm bg-rose-900 text-white px-5 py-3.5 rounded-xl shadow-2xl border border-rose-700 z-50 flex items-center space-x-3"
+                : "fixed bottom-6 right-6 max-w-sm bg-slate-900 text-white px-5 py-3.5 rounded-xl shadow-2xl border border-slate-700 z-50 flex items-center space-x-3";
+
+            toast.classList.remove("hidden");
+            setTimeout(() => {
+                toast.classList.add("hidden");
+            }, 4000);
+        }
+    </script>
+</body>
+</html>
