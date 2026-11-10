@@ -61,7 +61,7 @@ export interface InfoRestaurante {
 }
 
 export interface AccionItemPedido {
-    accion: "agregar" | "quitar" | "modificar_cantidad" | "ver_carrito" | "confirmar" | "cancelar_todo";
+    accion: "agregar" | "quitar" | "modificar" | "modificar_cantidad" | "ver_carrito" | "confirmar" | "cancelar_todo";
     nombre_plato?: string;
     cantidad?: number;
     notas?: string | null;
@@ -69,6 +69,7 @@ export interface AccionItemPedido {
 
 export interface InterpretacionCliente {
     intencion: "consulta_carta" | "info_negocio" | "mixta" | "saludo_despedida" | "gestion_pedido";
+    tipo_consulta_carta?: "catalogo_general" | "busqueda_especifica" | null;
     query_semantico: string;
     categoria_canonica: CategoriaCanonica | null;
     seccion_menu: SeccionMenu | null;
@@ -125,6 +126,21 @@ export interface ResumenCarrito {
     mensaje_operacion?: string;
 }
 
+export interface ResultadoOperacionPedido {
+    accion: "agregar" | "quitar" | "modificar" | "modificar_cantidad" | "confirmar" | "cancelar_todo" | "ver_carrito";
+    exito: boolean;
+    nombre_solicitado?: string | undefined;
+    plato_oficial?: string | undefined;
+    cantidad?: number | undefined;
+    notas?: string | null | undefined;
+    mensaje: string;
+}
+
+export interface ResultadoGestionPedido {
+    carrito: ResumenCarrito | null;
+    operaciones: ResultadoOperacionPedido[];
+}
+
 export interface SearchRequestBody {
     cliente_id?: string;
     session_id?: string;
@@ -142,4 +158,5 @@ export interface SearchApiResponse {
     respuesta_asistente: string;
     platos: PlatoSearchResult[];
     carrito?: ResumenCarrito | null;
+    operaciones_pedido?: ResultadoOperacionPedido[];
 }

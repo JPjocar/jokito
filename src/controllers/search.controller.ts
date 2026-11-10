@@ -4,7 +4,7 @@ import { SearchService } from "../services/search.service.js";
 import { SessionService } from "../services/session.service.js";
 import { RestaurantService } from "../services/restaurant.service.js";
 import { OrderService } from "../services/order.service.js";
-import type { SearchRequestBody, SearchApiResponse, PlatoSearchResult, ResumenCarrito } from "../types/menu.types.js";
+import type { SearchRequestBody, SearchApiResponse, PlatoSearchResult, ResumenCarrito, ResultadoGestionPedido } from "../types/menu.types.js";
 
 export class SearchController {
     /**
@@ -51,24 +51,36 @@ export class SearchController {
                 carritoPromptPrevio
             );
 
-            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos
+            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos con reporte detallado
+            let resultadoPedido: ResultadoGestionPedido | null = null;
             if (interpretacion.intencion === "gestion_pedido" && interpretacion.acciones_pedido?.length) {
-                carrito = await OrderService.procesarAcciones(
+                resultadoPedido = await OrderService.procesarAccionesConFeedback(
                     sesion.id_sesion,
                     idCliente,
                     interpretacion.acciones_pedido
                 );
+                carrito = resultadoPedido.carrito;
             }
 
-            // 7. Búsqueda de platos (solo si la intención involucra la carta)
+            // 7. Búsqueda o catálogo de platos (solo si la intención involucra la carta)
             let platos: PlatoSearchResult[] = [];
             if (interpretacion.intencion === "consulta_carta" || interpretacion.intencion === "mixta") {
-                const embedding = await AiService.generarEmbedding(interpretacion.query_semantico);
-                platos = await SearchService.buscarPlatos(interpretacion, embedding, parsedLimit);
+                if (interpretacion.tipo_consulta_carta === "catalogo_general") {
+                    // Caso 1: Visualización de carta general (sin llamar a embeddings ni filtros rígidos de vector)
+                    platos = await SearchService.obtenerPlatosCatalogo(
+                        interpretacion.categoria_canonica,
+                        interpretacion.seccion_menu,
+                        parsedLimit
+                    );
+                } else {
+                    // Caso 2: Búsqueda semántica bajo demanda (solo cuando el cliente especifica criterios/antojos)
+                    const embedding = await AiService.generarEmbedding(interpretacion.query_semantico);
+                    platos = await SearchService.buscarPlatos(interpretacion, embedding, parsedLimit);
+                }
             }
 
             // 8. Generar respuesta conversacional con identidad de Calamares Cevicheria
-            const carritoPromptActual = OrderService.formatearParaPrompt(carrito);
+            const carritoPromptActual = OrderService.formatearParaPrompt(carrito, resultadoPedido?.operaciones);
             const respuesta_asistente = await AiService.generarRespuestaConversacional(
                 mensaje.trim(),
                 platos,
@@ -90,7 +102,8 @@ export class SearchController {
                 total_encontrados: platos.length,
                 respuesta_asistente,
                 platos,
-                carrito: carrito || null
+                carrito: carrito || null,
+                operaciones_pedido: resultadoPedido?.operaciones || []
             });
         } catch (error) {
             next(error);

@@ -7,13 +7,13 @@ export class SearchService {
      * Ejecuta la búsqueda híbrida:
      * - Filtros deterministas: alérgenos, nivel de picante, vegetarianismo/veganismo, presupuesto, tiempo y ocasión.
      * - Ranking semántico: similitud coseno con índice HNSW sobre embeddings de 1536 dimensiones.
-     * - Umbral de corte (threshold): descarta resultados irrelevantes con baja similitud (< 0.38).
+     * - Umbral de corte (threshold): descarta resultados irrelevantes con baja similitud (< 0.30).
      */
     static async buscarPlatos(
         interpretacion: InterpretacionCliente,
         embedding: number[],
         limit: number = 5,
-        umbralMinimoSimilitud: number = 0.38
+        umbralMinimoSimilitud: number = 0.30
     ): Promise<PlatoSearchResult[]> {
         await ensureVectorTypes();
 
@@ -97,4 +97,56 @@ export class SearchService {
         const { rows } = await pool.query(querySql, values);
         return rows as PlatoSearchResult[];
     }
+
+    /**
+     * Obtiene platos del catálogo general directamente desde PostgreSQL (sin cálculo de embeddings ni umbral).
+     * Se usa cuando el cliente simplemente quiere conocer la carta, opciones disponibles o una categoría.
+     */
+    static async obtenerPlatosCatalogo(
+        categoriaCanonica?: string | null,
+        seccionMenu?: string | null,
+        limit: number = 5
+    ): Promise<PlatoSearchResult[]> {
+        const querySql = `
+            SELECT 
+                p.id_plato,
+                p.nombre_oficial,
+                c.nombre AS categoria_canonica,
+                s.nombre AS seccion_menu,
+                p.precio,
+                p.nivel_picante,
+                p.es_vegetariano,
+                p.es_vegano,
+                p.tiempo_preparacion_minutos,
+                p.temperatura::text,
+                p.sabores::text[] AS sabores,
+                p.texturas::text[] AS texturas,
+                p.tecnicas::text[] AS tecnicas,
+                p.ocasiones::text[] AS ocasiones,
+                ARRAY_AGG(DISTINCT ing.nombre) FILTER (WHERE i.es_ingrediente_principal = TRUE) AS ingredientes_principales,
+                ARRAY_AGG(DISTINCT ing.nombre) FILTER (WHERE i.es_ingrediente_principal = FALSE) AS ingredientes_secundarios,
+                ARRAY_AGG(DISTINCT ing.alergeno_principal::text) FILTER (WHERE ing.alergeno_principal IS NOT NULL AND ing.alergeno_principal != 'ninguno') AS alergenos_presentes,
+                1.0::float AS similarity
+            FROM platos p
+            LEFT JOIN categorias_canonicas c ON p.id_categoria = c.id_categoria
+            LEFT JOIN secciones_menu s ON p.id_seccion = s.id_seccion
+            LEFT JOIN plato_ingrediente i ON p.id_plato = i.id_plato
+            LEFT JOIN ingredientes ing ON i.id_ingrediente = ing.id_ingrediente
+            WHERE p.disponible_venta = TRUE 
+              AND ($1::text IS NULL OR c.nombre = $1)
+              AND ($2::text IS NULL OR s.nombre = $2)
+            GROUP BY p.id_plato, c.nombre, s.nombre
+            ORDER BY p.id_plato ASC
+            LIMIT $3;
+        `;
+
+        const { rows } = await pool.query(querySql, [
+            categoriaCanonica || null,
+            seccionMenu || null,
+            limit
+        ]);
+
+        return rows as PlatoSearchResult[];
+    }
 }
+

@@ -67,11 +67,24 @@
     const messageInput = document.getElementById("messageInput");
     const typingIndicator = document.getElementById("typing");
 
+    function formatText(text) {
+        if (!text) return "";
+        return text
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+            .replace(/(?<!\w)\*([^\*\n]+?)\*(?!\w)/g, "<strong>$1</strong>")
+            .replace(/(?<!\w)_([^_\n]+?)_(?!\w)/g, "<em>$1</em>")
+            .replace(/(?<!\w)~([^~\n]+?)~(?!\w)/g, "<del>$1</del>")
+            .replace(/\n/g, "<br>");
+    }
+
     function addMessage(text, sender) {
         const msgDiv = document.createElement("div");
         msgDiv.className = `msg ${sender}`;
         const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        msgDiv.innerHTML = text.replace(/\n/g, "<br>") + `<div class="msg-time">${time}</div>`;
+        msgDiv.innerHTML = formatText(text) + `<div class="msg-time">${time}</div>`;
         messagesContainer.appendChild(msgDiv);
         messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }

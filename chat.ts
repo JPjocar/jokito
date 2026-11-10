@@ -5,7 +5,7 @@ import { SessionService } from "./src/services/session.service.js";
 import { RestaurantService } from "./src/services/restaurant.service.js";
 import { OrderService } from "./src/services/order.service.js";
 import { pool } from "./src/config/db.js";
-import type { PlatoSearchResult } from "./src/types/menu.types.js";
+import type { PlatoSearchResult, ResultadoGestionPedido } from "./src/types/menu.types.js";
 
 const rl = readline.createInterface({
     input: process.stdin,
@@ -55,9 +55,11 @@ function promptUser() {
             // 5. Interpretar con LLM pasando el historial previo y el carrito
             const interpretacion = await AiService.interpretarPedido(mensaje, sesion.mensajes, carritoPromptPrevio);
 
-            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos
+            // 6. Si es gestión de pedido, ejecutar las acciones sobre la base de datos con reporte detallado
+            let resultadoPedido: ResultadoGestionPedido | null = null;
             if (interpretacion.intencion === "gestion_pedido" && interpretacion.acciones_pedido?.length) {
-                carrito = await OrderService.procesarAcciones(sesion.id_sesion, clienteId, interpretacion.acciones_pedido);
+                resultadoPedido = await OrderService.procesarAccionesConFeedback(sesion.id_sesion, clienteId, interpretacion.acciones_pedido);
+                carrito = resultadoPedido.carrito;
             }
 
             // 7. Búsqueda de platos (solo si corresponde a la carta)
@@ -68,7 +70,7 @@ function promptUser() {
             }
 
             // 8. Generar respuesta conversacional
-            const carritoPromptActual = OrderService.formatearParaPrompt(carrito);
+            const carritoPromptActual = OrderService.formatearParaPrompt(carrito, resultadoPedido?.operaciones);
             const respuesta = await AiService.generarRespuestaConversacional(
                 mensaje,
                 platos,

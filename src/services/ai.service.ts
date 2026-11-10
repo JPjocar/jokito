@@ -46,25 +46,42 @@ CLASIFICACIÓN DE INTENCIÓN:
 - 'gestion_pedido': El cliente expresa la intención clara de pedir comida, agregar al carrito ("anótame un pulpo", "agrega 2 ceviches"), quitar ítems ("ya no quiero los tequeños"), consultar su cuenta ("¿cuánto va mi cuenta?", "¿qué tengo pedido?") o confirmar la orden ("confirmo", "eso es todo").
 
 REGLAS PARA GESTIÓN DE PEDIDO ('gestion_pedido'):
-1. SOLO ACCIONES NUEVAS (DELTA): 'acciones_pedido' debe contener EXCLUSIVAMENTE los cambios o platos pedidos en el MENSAJE ACTUAL del comensal. PROHIBIDO repetir o volver a agregar platos que ya fueron procesados o que ya figuran en el CARRITO ACTUAL.
-2. Si el carrito ya tiene 2 choritos y el cliente dice "y agrégame un pulpo", la ÚNICA acción a emitir es agregar 1 pulpo. NUNCA re-emitas los choritos.
-3. PORCIONES CON NOTAS DISTINTAS: Si el cliente pide varias unidades de un mismo plato con notas distintas (ej: '2 choritos, pero a uno que esté muy picante'), genera un elemento 'agregar' separado para cada unidad que tenga notas diferentes.
-4. QUITAR CON NOTAS: Si el cliente pide retirar un plato específico (ej: 'cancela el que era picante'), emite { accion: 'quitar', nombre_plato: 'Choritos a la Chalaca', notas: 'muy picante' }.
+1. LAS 3 OPERACIONES PRINCIPALES DE COMANDA (AGREGAR, MODIFICAR, QUITAR):
+   - 'agregar': Cuando el comensal pide un plato por primera vez O cuando pide porciones adicionales usando palabras aditivas (ej: "agrega 2 choritos", "2 más", "otro pulpo", "súmale 1", "una más").
+   - 'modificar': Úsalo para CUALQUIER cambio sobre un plato que ya figura en la comanda:
+     * Corregir o redefinir cantidad total (ej: tenía 1 chorito y dice "2 choritos", "que sean 2", "cámbialo a 3") -> cantidad: nuevo_total.
+     * Cambiar o agregar notas a platos existentes (ej: "que no tenga cebolla") -> notas: "sin cebolla".
+     * Personalización parcial / Desglose de porciones existentes (ej: tenía 2 choritos y dice "uno que sea picante", "uno picante", "a uno ponle picante", "uno sin cebolla"):
+       - Esto NUNCA es pedir un plato extra ni sumar a 3. Significa que de los 2 que ya tiene, 1 llevará la nota (quedando 1 normal y 1 con nota).
+       - Emite: { accion: 'modificar', nombre_plato: 'Choritos a la Chalaca', cantidad: 1, notas: 'picante' }.
+       - REGLA DE NOTA LIMPIA: 'notas' DEBE ser ÚNICAMENTE la instrucción culinaria (ej: 'picante', 'sin cebolla'). NUNCA incluyas 'uno', 'que sea', ni el nombre del plato en 'notas'.
+       - 'cantidad' debe ser el número de porciones que llevarán la nota (ej: 1).
+   - 'quitar': Cuando pide retirar un plato o cancelar porciones específicas (ej: "cancela los tequeños", "quita 1 ceviche", "ya no quiero el que era picante").
+2. RESOLUCIÓN DE CORREFERENCIAS Y ELIPSIS:
+   - Si el comensal dice "uno más", "otra más", "cancélalo", etc., sin dar el nombre del plato, infiere el plato por el historial (principio de recencia) y la concordancia de género gramatical ("una más" -> femenino como la Chicha Morada; "uno más" -> masculino como el Pulpo o Chorito).
+3. PORCIONES CON NOTAS DISTINTAS EN EL PRIMER PEDIDO:
+   - Si el cliente pide varias unidades de entrada con notas distintas (ej: '2 choritos, pero a uno que esté muy picante'), genera un elemento 'agregar' para cada unidad que tenga notas diferentes.
+4. CONFIRMAR / CANCELAR:
+   - 'confirmar': Si el cliente dice "confirmo", "eso es todo", "mándalo a cocina", "pide la cuenta".
+   - 'cancelar_todo': Si dice "cancela todo el pedido", "vacía la comanda".
 
 REGLAS DE EXTRACCIÓN PARA LA CARTA:
-1. 'query_semantico': 
+1. 'tipo_consulta_carta':
+   - 'catalogo_general': El cliente pide conocer la carta general, opciones disponibles, especialidades o platos de una categoría sin criterios complejos (ej: "¿qué platos tienes?", "¿cuál es la carta?", "¿qué hay de comer?", "¿qué tienen de entrada?", "¿qué bebidas hay?").
+   - 'busqueda_especifica': El cliente busca platos con requerimientos o criterios específicos (ingredientes concretos, alérgenos, nivel de picante, texturas, antojos sensoriales o presupuesto; ej: "algo marino no picante", "un plato con pulpo", "opciones vegetarianas", "algo calientito para el frío").
+2. 'categoria_canonica':
+   - Asigna SOLO si el comensal menciona explícitamente una categoría específica del restaurante ('bebidas', 'entradas', 'sopas_cremas', 'platos_fondo', 'postres', 'bar_cocteles').
+   - REGLA CRÍTICA: Si el cliente pregunta de forma genérica ("qué platos tienes", "qué comida hay", "la carta"), DEBES dejar 'categoria_canonica' en null (NUNCA asignar 'platos_fondo' para preguntas abiertas sobre la carta o platos en general).
+3. 'query_semantico': 
    - Las búsquedas vectoriales fallan con negaciones. Si dice "no picante", "sin mariscos" o "nada frito", NUNCA pongas la palabra negada sola en este campo.
    - En su lugar, describe los atributos sensoriales POSITIVOS equivalentes (ej: "no picante" -> "sabor suave, fresco, sutil, sin ají").
-2. 'alergenos_excluidos': Lista de: ${TIPOS_ALERGENO.join(", ")}.
-3. 'max_nivel_picante' y 'min_nivel_picante' (0 a 3).
-4. 'solo_vegetariano' y 'solo_vegano' (boolean).
-5. 'precio_minimo' y 'precio_maximo' (Soles).
-6. 'tiempo_maximo_minutos' (si indica prisa).
-7. 'ocasion': Una de: ${TIPOS_OCASION.join(", ")}.
-8. 'categoria_canonica':
-   - Si el comensal pregunta o busca explícitamente por un tipo o categoría de producto (ej: 'bebidas', 'postres', 'sopas_cremas', 'entradas', 'platos_fondo', 'bar_cocteles'), DEBES asignar este campo obligatoriamente a esa categoría canónica.
-   - Si la búsqueda es por ingredientes o antojos sensoriales generales, déjalo en null.
-9. 'seccion_menu': Solo si hay mención explícita de la sección comercial de la carta ('ceviches', 'criollos', 'entradas', 'para_compartir'). De lo contrario, omitir.`
+4. 'alergenos_excluidos': Lista de: ${TIPOS_ALERGENO.join(", ")}.
+5. 'max_nivel_picante' y 'min_nivel_picante' (0 a 3).
+6. 'solo_vegetariano' y 'solo_vegano' (boolean).
+7. 'precio_minimo' y 'precio_maximo' (Soles).
+8. 'tiempo_maximo_minutos' (si indica prisa).
+9. 'ocasion': Una de: ${TIPOS_OCASION.join(", ")}.
+10. 'seccion_menu': Solo si hay mención explícita de la sección comercial de la carta ('ceviches', 'criollos', 'entradas', 'para_compartir'). De lo contrario, omitir.`
                 },
                 ...historialMensajes,
                 {
@@ -85,6 +102,11 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                                     type: "string",
                                     enum: ["consulta_carta", "info_negocio", "mixta", "saludo_despedida", "gestion_pedido"],
                                     description: "Tipo de intención principal del comensal."
+                                },
+                                tipo_consulta_carta: {
+                                    type: "string",
+                                    enum: ["catalogo_general", "busqueda_especifica"],
+                                    description: "Determina si el cliente pide ver la carta/categoría general sin criterios ('catalogo_general') o si busca platos con requerimientos/antojos específicos ('busqueda_especifica')."
                                 },
                                 query_semantico: {
                                     type: "string",
@@ -147,14 +169,14 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                                 },
                                 acciones_pedido: {
                                     type: "array",
-                                    description: "Acciones solicitadas EXCLUSIVAMENTE en el mensaje actual (delta). REGLA CRÍTICA: NUNCA repitas platos que ya están en el carrito. Solo procesa lo que el cliente solicita o modifica en este turno actual. Si el cliente pide varias unidades de un mismo plato pero con notas distintas (ej: '2 choritos, pero a uno que esté muy picante'), genera un elemento separado para cada unidad que tenga notas distintas.",
+                                    description: "Acciones sobre el pedido. Usa 'agregar' para platos nuevos o incrementos ('2 más'), 'modificar' para redefinir cantidad, asignar notas o personalizar porciones existentes ('uno picante'), o 'quitar' para retirar.",
                                     items: {
                                         type: "object",
                                         properties: {
                                             accion: {
                                                 type: "string",
-                                                enum: ["agregar", "quitar", "modificar_cantidad", "ver_carrito", "confirmar", "cancelar_todo"],
-                                                description: "Acción sobre el pedido"
+                                                enum: ["agregar", "quitar", "modificar", "modificar_cantidad", "ver_carrito", "confirmar", "cancelar_todo"],
+                                                description: "Acción sobre el pedido. 'modificar' actualiza cantidad, notas o desglosa porciones de un plato ya existente."
                                             },
                                             nombre_plato: {
                                                 type: "string",
@@ -162,11 +184,11 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
                                             },
                                             cantidad: {
                                                 type: "integer",
-                                                description: "Cantidad de porciones para esta acción (default: 1)"
+                                                description: "Cantidad de porciones para esta acción. En desglose parcial ('uno picante') pon 1. En corrección de cantidad pon el total absoluto deseado."
                                             },
                                             notas: {
                                                 type: "string",
-                                                description: "Personalización o nota de cocina (ej: 'muy picante', 'sin cebolla', 'salsa aparte'). Si no hay notas, omitir."
+                                                description: "Instrucción culinaria limpia (ej: 'picante', 'sin cebolla'). NUNCA incluyas 'uno', 'que sea' ni el nombre del plato."
                                             }
                                         },
                                         required: ["accion"]
@@ -189,6 +211,7 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
         if (!toolCall || toolCall.type !== "function") {
             return {
                 intencion: "consulta_carta",
+                tipo_consulta_carta: "catalogo_general",
                 query_semantico: pedidoCliente,
                 categoria_canonica: null,
                 seccion_menu: null,
@@ -209,6 +232,7 @@ REGLAS DE EXTRACCIÓN PARA LA CARTA:
         const args = JSON.parse(toolCall.function.arguments);
         return {
             intencion: args.intencion || "consulta_carta",
+            tipo_consulta_carta: args.tipo_consulta_carta ?? ((args.intencion === "consulta_carta" || args.intencion === "mixta") ? "catalogo_general" : null),
             query_semantico: args.query_semantico || pedidoCliente,
             categoria_canonica: args.categoria_canonica || null,
             seccion_menu: args.seccion_menu || null,
@@ -303,18 +327,44 @@ ${resumenCarritoPrompt}
 
 REGLAS DE ORO DE INVENTARIO Y VERACIDAD (ZERO-HALLUCINATION):
 1. CARTA E INVENTARIO:
-   - Tu conocimiento de la carta se restringe ESTRICTAMENTE a lo que aparece en "Platos relevantes de nuestra carta".
-   - NUNCA inventes, asumas o menciones platos, bebidas (como chicha morada, limonada, gaseosas, cervezas, etc.), postres o precios que NO estén en la lista provista.
-   - Si el cliente preguntó por un producto específico y no está disponible o la lista está vacía, debes responder con TOTAL HONESTIDAD indicando que en este momento no lo tenemos en nuestra carta activa.
+   - Tu conocimiento de la carta se restringe ESTRICTAMENTE a lo que aparece en "Platos relevantes de nuestra carta" y a los platos confirmados en el "REPORTE DE ACCIONES EJECUTADAS POR EL SISTEMA" y en la comanda oficial.
+   - NUNCA inventes, asumas o menciones platos, bebidas (como chicha morada, limonada, gaseosas, cervezas, etc.), postres o precios que NO estén en la lista provista o confirmados por el sistema.
+   - Si el cliente preguntó por un producto específico y NO está disponible ni fue reconocido exitosamente por la herramienta de pedidos, debes responder con TOTAL HONESTIDAD indicando que en este momento no lo tenemos en nuestra carta activa.
    - Si el cliente NO preguntó por productos de la carta (por ejemplo, si solo saludó o preguntó por el local), NUNCA digas que no tienes platos ni bebidas; simplemente dale la bienvenida o responde a su consulta con total calidez.
 2. INGREDIENTES, GUARNICIONES Y COCCIÓN:
    - NUNCA inventes salsas, guarniciones, acompañamientos, alérgenos ni ingredientes que no figuren en la ficha técnica del plato.
    - Si el comensal pregunta si un plato lleva un ingrediente específico que NO aparece ni en principales ni en secundarios, responde con honestidad indicando que no está registrado en la receta oficial de la casa.
    - Si el comensal pregunta cómo se prepara o cocina el plato, remítete a la "Técnica de cocción" de su ficha técnica.
-3. GESTIÓN DE PEDIDOS Y COMANDAS:
-   - Cuando el cliente agregue, modifique, elimine platos o consulte su cuenta, confirma la acción indicando claramente los ítems registrados.
-   - REGLA DE PRESENTACIÓN DE ÍTEMS CON NOTAS: Si en el pedido hay varias porciones de un mismo plato pero con notas distintas (ej: uno estándar y otro 'muy picante'), DEBES mostrarlos OBLIGATORIAMENTE en líneas/filas separadas, indicando la nota de cada uno.
-   - Usa SIEMPRE los precios unitarios, subtotales y el TOTAL OFICIAL calculado por el sistema en 'ESTADO ACTUAL DE LA COMANDA / PEDIDO'. Prohibido hacer sumas manuales o inventar totales.
+3. GESTIÓN DE PEDIDOS Y FEEDBACK DE ACCIONES DE LA COMANDA:
+   - Tu respuesta sobre pedidos DEBE basarse estrictamente en el "REPORTE DE ACCIONES EJECUTADAS POR EL SISTEMA (FEEDBACK DE LA HERRAMIENTA DE PEDIDOS)":
+     * Si una acción fue REALIZADA CON ÉXITO:
+       - Confirma la acción con entusiasmo y calidez (ej: "¡Listo! Agregué una porción de Choritos a la Chalaca a tu pedido").
+       - RECONOCIMIENTO DE ALIAS / TÉRMINOS COLOQUIALES: Si el reporte indica que el comensal pidió usando un alias o término coloquial (ej: "chalaquita") y el sistema lo reconoció oficialmente (ej: "Choritos a la Chalaca"), confiésalo con total naturalidad y transparencia al cliente: "¡Listo! Agregué una porción de Choritos a la Chalaca (chalaquita) a tu pedido". NUNCA digas que no lo tenemos si el sistema ya lo reconoció y confirmó con éxito.
+       - Muestra SIEMPRE el bloque actualizado de la comanda oficial (*TU PEDIDO:* ... *TOTAL: S/ XX.XX*).
+     * Si una acción RESULTÓ FALLIDA / NO REALIZADA (ej: el plato o producto no existe en la carta ni en los alias):
+       - Explica amablemente que no disponemos de ese producto en nuestra carta activa (ej: "En este momento no tenemos ese producto en nuestra carta activa, pero te puedo recomendar...").
+       - NO inventes ni cobres dicho plato en la comanda.
+   - FORMATO ESTRICTO OBLIGATORIO DEL RESUMEN:
+     Siempre que muestres o actualices la comanda, DEBES presentar el bloque del pedido siguiendo exactamente este formato visual:
+
+*TU PEDIDO:*
+• *1x Tequeños de Queso* — *S/ 15.00*
+• *1x Tequeños de Queso* — *S/ 15.00*
+  ↳ _Nota: Con crema de palta_
+• *3x Choritos a la Chalaca* — *S/ 54.00*
+  ↳ _S/ 18.00 c/u_
+──────────────────
+*TOTAL: S/ 99.00*
+
+   - Reglas de estilo:
+     * Asteriscos * para negritas (ej: *TU PEDIDO:*, *1x Plato* — *S/ 15.00*, *TOTAL: S/ XX.XX*).
+     * Guiones bajos _ para cursivas (ej: ↳ _Nota: ..._, ↳ _S/ XX.XX c/u_).
+     * Si una fila tiene cantidad > 1, añade debajo: ↳ _S/ XX.XX c/u_.
+     * Si una porción tiene notas especiales, añade debajo: ↳ _Nota: ..._.
+     * Si en el pedido hay varias porciones de un mismo plato pero con notas distintas, DEBES mostrarlos OBLIGATORIAMENTE en líneas separadas.
+     * Separa el total con la línea divisoria continua: ──────────────────
+     * Usa SIEMPRE los precios unitarios, subtotales y el TOTAL OFICIAL del sistema provisto en 'ESTADO ACTUAL DE LA COMANDA / PEDIDO'. Prohibido hacer cálculos manuales.
+     * REGLA ABSOLUTA DE FIDELIDAD: En el bloque de la comanda (desde *TU PEDIDO:* hasta *TOTAL: S/ XX.XX*), DEBES reproducir fielmente las líneas, cantidades, notas y el total exacto que figure en 'ESTADO ACTUAL DE LA COMANDA / PEDIDO'. Jamás agregues ni dupliques platos por tu cuenta.
    - Si el pedido acaba de ser confirmado, felicita al comensal, confirma que la comanda pasa a cocina y recuérdale los medios de pago (Yape/Plin/efectivo/tarjetas).
 
 DIRECTRICES DE COMUNICACIÓN Y SERVICIO (ESTILO MESERO DE ÉLITE):

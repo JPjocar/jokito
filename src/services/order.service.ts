@@ -1,5 +1,5 @@
 import { pool } from "../config/db.js";
-import type { AccionItemPedido, ItemCarrito, ResumenCarrito } from "../types/menu.types.js";
+import type { AccionItemPedido, ItemCarrito, ResumenCarrito, ResultadoOperacionPedido, ResultadoGestionPedido } from "../types/menu.types.js";
 
 export class OrderService {
     /**
@@ -178,7 +178,111 @@ export class OrderService {
     }
 
     /**
-     * Modifica la cantidad de un ítem existente
+     * Modifica un plato del pedido de forma unificada e inteligente:
+     * - Puede cambiar solo la cantidad (ej: de 1 a 2).
+     * - Puede cambiar o asignar notas (ej: "sin cebolla").
+     * - Realiza desglose parcial (SPLIT) cuando el cliente pide nota para solo una parte de las porciones que ya tiene
+     *   (ej: tenía 2 choritos normales y dice "uno que sea picante" -> reduce los normales a 1 y crea 1 con picante).
+     */
+    static async modificarItem(
+        idPedido: string,
+        idPlato: string,
+        nuevaCantidad?: number | null,
+        nuevasNotas?: string | null
+    ): Promise<void> {
+        let notaNormalizada = nuevasNotas?.trim() || null;
+        let cantidadPersonalizar = (nuevaCantidad && nuevaCantidad > 0) ? nuevaCantidad : 1;
+
+        // Limpieza defensiva y extracción partitiva (ej: "uno que sea picante", "a uno ponle picante", "uno picante")
+        if (notaNormalizada) {
+            const splitMatch = notaNormalizada.match(/^(?:a\s+)?(?:uno|una|1)\s+(?:que\s+sea\s+|que\s+est[eé]\s+|con\s+|sin\s+|ponle\s+|lo\s+quiero\s+|le\s+colocas\s+)?(.*)$/i);
+            if (splitMatch && splitMatch[1]) {
+                const resto = splitMatch[1].trim();
+                if (resto.length > 0) {
+                    notaNormalizada = resto;
+                    cantidadPersonalizar = 1;
+                }
+            }
+        }
+
+        // 1. Obtener todos los items existentes para este plato en el pedido
+        const resExistentes = await pool.query(`
+            SELECT id_item, cantidad, precio_unitario, notas
+            FROM items_pedido
+            WHERE id_pedido = $1 AND id_plato = $2
+            ORDER BY created_at ASC;
+        `, [idPedido, idPlato]);
+
+        const itemsExistentes = resExistentes.rows;
+
+        // Si no existía en el pedido, lo insertamos directamente
+        if (itemsExistentes.length === 0) {
+            const platoRes = await pool.query(`SELECT precio FROM platos WHERE id_plato = $1;`, [idPlato]);
+            if (platoRes.rows.length > 0) {
+                const cantidadInicial = (nuevaCantidad && nuevaCantidad > 0) ? nuevaCantidad : 1;
+                await this.agregarItem(idPedido, idPlato, Number(platoRes.rows[0].precio), cantidadInicial, notaNormalizada);
+            }
+            return;
+        }
+
+        const totalCantidadActual = itemsExistentes.reduce((sum, it) => sum + Number(it.cantidad), 0);
+        const precioUnitario = Number(itemsExistentes[0].precio_unitario);
+
+        // Caso 1: Eliminación si nuevaCantidad <= 0
+        if (nuevaCantidad !== undefined && nuevaCantidad !== null && nuevaCantidad <= 0) {
+            await this.quitarItem(idPedido, idPlato, notaNormalizada);
+            return;
+        }
+
+        // Caso 2: Modificación con notas (personalización / split)
+        if (notaNormalizada !== null) {
+            if (cantidadPersonalizar < totalCantidadActual) {
+                // DESGLOSE PARCIAL (SPLIT):
+                // E.g.: Tiene 2 normales, y pide nota para 1.
+                // Buscamos un item que NO tenga esa nota para reducirle la cantidad
+                const itemBase = itemsExistentes.find(it => it.notas !== notaNormalizada) || itemsExistentes[0];
+                const nuevaCantBase = Number(itemBase.cantidad) - cantidadPersonalizar;
+
+                if (nuevaCantBase > 0) {
+                    const subtotalBase = nuevaCantBase * precioUnitario;
+                    await pool.query(`
+                        UPDATE items_pedido 
+                        SET cantidad = $1, subtotal = $2, updated_at = NOW() 
+                        WHERE id_item = $3;
+                    `, [nuevaCantBase, subtotalBase, itemBase.id_item]);
+                } else {
+                    await pool.query(`DELETE FROM items_pedido WHERE id_item = $1;`, [itemBase.id_item]);
+                }
+
+                // Agregamos la fila separada con la nota especificada
+                await this.agregarItem(idPedido, idPlato, precioUnitario, cantidadPersonalizar, notaNormalizada);
+            } else {
+                // Aplica la nota a todas las porciones
+                await pool.query(`DELETE FROM items_pedido WHERE id_pedido = $1 AND id_plato = $2;`, [idPedido, idPlato]);
+                const cantFinal = (nuevaCantidad && nuevaCantidad > 0) ? nuevaCantidad : totalCantidadActual;
+                await this.agregarItem(idPedido, idPlato, precioUnitario, cantFinal, notaNormalizada);
+            }
+        } 
+        // Caso 3: Solo cambio de cantidad total
+        else if (nuevaCantidad !== undefined && nuevaCantidad !== null) {
+            if (itemsExistentes.length === 1) {
+                const subtotal = nuevaCantidad * precioUnitario;
+                await pool.query(`
+                    UPDATE items_pedido 
+                    SET cantidad = $1, subtotal = $2, updated_at = NOW() 
+                    WHERE id_item = $3;
+                `, [nuevaCantidad, subtotal, itemsExistentes[0].id_item]);
+            } else {
+                await pool.query(`DELETE FROM items_pedido WHERE id_pedido = $1 AND id_plato = $2;`, [idPedido, idPlato]);
+                await this.agregarItem(idPedido, idPlato, precioUnitario, nuevaCantidad, null);
+            }
+        }
+
+        await this.recalcularTotalPedido(idPedido);
+    }
+
+    /**
+     * Alias compatible hacia modificarItem
      */
     static async modificarCantidad(
         idPedido: string,
@@ -186,36 +290,7 @@ export class OrderService {
         nuevaCantidad: number,
         notas?: string | null
     ): Promise<void> {
-        if (nuevaCantidad <= 0) {
-            await this.quitarItem(idPedido, idPlato, notas);
-            return;
-        }
-
-        const notaNormalizada = notas?.trim() || null;
-        let query = `
-            SELECT id_item, precio_unitario 
-            FROM items_pedido
-            WHERE id_pedido = $1 AND id_plato = $2
-        `;
-        const params: any[] = [idPedido, idPlato];
-
-        if (notaNormalizada) {
-            query += ` AND notas ILIKE '%' || $3 || '%'`;
-            params.push(notaNormalizada);
-        }
-        query += ` LIMIT 1;`;
-
-        const res = await pool.query(query, params);
-        if (res.rows.length > 0) {
-            const subtotal = nuevaCantidad * Number(res.rows[0].precio_unitario);
-            await pool.query(`
-                UPDATE items_pedido
-                SET cantidad = $1, subtotal = $2, updated_at = NOW()
-                WHERE id_item = $3;
-            `, [nuevaCantidad, subtotal, res.rows[0].id_item]);
-
-            await this.recalcularTotalPedido(idPedido);
-        }
+        await this.modificarItem(idPedido, idPlato, nuevaCantidad, notas);
     }
 
     /**
@@ -307,85 +382,249 @@ export class OrderService {
     }
 
     /**
-     * Procesa una lista de acciones de pedido generadas por la IA
+     * Procesa una lista de acciones de pedido generadas por la IA con reporte y feedback bidireccional detallado
+     */
+    static async procesarAccionesConFeedback(
+        idSesion: string,
+        clienteId: string,
+        acciones: AccionItemPedido[] = []
+    ): Promise<ResultadoGestionPedido> {
+        const idPedido = await this.obtenerOCrearPedidoActivo(idSesion, clienteId);
+        const operaciones: ResultadoOperacionPedido[] = [];
+
+        for (const accion of acciones) {
+            switch (accion.accion) {
+                case "agregar": {
+                    if (!accion.nombre_plato) {
+                        operaciones.push({
+                            accion: "agregar",
+                            exito: false,
+                            mensaje: "No se indicó el nombre del plato a agregar."
+                        });
+                        break;
+                    }
+
+                    const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
+                    if (!plato) {
+                        operaciones.push({
+                            accion: "agregar",
+                            exito: false,
+                            nombre_solicitado: accion.nombre_plato,
+                            mensaje: `El plato o producto "${accion.nombre_plato}" NO existe en la carta activa ni en los alias del restaurante.`
+                        });
+                        break;
+                    }
+
+                    const cant = accion.cantidad || 1;
+                    const notaNorm = accion.notas?.trim() || "";
+                    const esPartitiva = /^(?:a\s+)?(?:uno|una|1)\s+/i.test(notaNorm);
+
+                    const itemsExistentes = await pool.query(
+                        `SELECT id_item, cantidad FROM items_pedido WHERE id_pedido = $1 AND id_plato = $2;`,
+                        [idPedido, plato.id_plato]
+                    );
+
+                    if (esPartitiva && itemsExistentes.rows.length > 0) {
+                        await this.modificarItem(idPedido, plato.id_plato, cant, accion.notas);
+                        operaciones.push({
+                            accion: "modificar",
+                            exito: true,
+                            nombre_solicitado: accion.nombre_plato,
+                            plato_oficial: plato.nombre_oficial,
+                            cantidad: cant,
+                            notas: accion.notas,
+                            mensaje: `Se desglosó y personalizó ${cant}x ${plato.nombre_oficial} con nota "${accion.notas}".`
+                        });
+                    } else {
+                        await this.agregarItem(
+                            idPedido,
+                            plato.id_plato,
+                            plato.precio,
+                            cant,
+                            accion.notas
+                        );
+                        const aliasDetalle = (accion.nombre_plato.toLowerCase().trim() !== plato.nombre_oficial.toLowerCase().trim())
+                            ? ` (solicitado como "${accion.nombre_plato}")`
+                            : "";
+                        operaciones.push({
+                            accion: "agregar",
+                            exito: true,
+                            nombre_solicitado: accion.nombre_plato,
+                            plato_oficial: plato.nombre_oficial,
+                            cantidad: cant,
+                            notas: accion.notas,
+                            mensaje: `Se agregó ${cant}x ${plato.nombre_oficial}${aliasDetalle} a S/ ${plato.precio.toFixed(2)} c/u.`
+                        });
+                    }
+                    break;
+                }
+
+                case "modificar":
+                case "modificar_cantidad": {
+                    if (!accion.nombre_plato) {
+                        operaciones.push({
+                            accion: "modificar",
+                            exito: false,
+                            mensaje: "No se indicó el plato a modificar."
+                        });
+                        break;
+                    }
+
+                    const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
+                    if (!plato) {
+                        operaciones.push({
+                            accion: "modificar",
+                            exito: false,
+                            nombre_solicitado: accion.nombre_plato,
+                            mensaje: `El plato "${accion.nombre_plato}" no fue encontrado en la carta ni en los alias.`
+                        });
+                        break;
+                    }
+
+                    await this.modificarItem(idPedido, plato.id_plato, accion.cantidad, accion.notas);
+                    const aliasDetalle = (accion.nombre_plato.toLowerCase().trim() !== plato.nombre_oficial.toLowerCase().trim())
+                        ? ` (solicitado como "${accion.nombre_plato}")`
+                        : "";
+                    operaciones.push({
+                        accion: "modificar",
+                        exito: true,
+                        nombre_solicitado: accion.nombre_plato,
+                        plato_oficial: plato.nombre_oficial,
+                        cantidad: accion.cantidad,
+                        notas: accion.notas,
+                        mensaje: `Se modificó ${plato.nombre_oficial}${aliasDetalle}${accion.cantidad ? ` a ${accion.cantidad} porciones` : ""}${accion.notas ? ` con nota "${accion.notas}"` : ""}.`
+                    });
+                    break;
+                }
+
+                case "quitar": {
+                    if (!accion.nombre_plato) {
+                        operaciones.push({
+                            accion: "quitar",
+                            exito: false,
+                            mensaje: "No se indicó el plato a retirar."
+                        });
+                        break;
+                    }
+
+                    const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
+                    if (!plato) {
+                        operaciones.push({
+                            accion: "quitar",
+                            exito: false,
+                            nombre_solicitado: accion.nombre_plato,
+                            mensaje: `No se encontró el plato "${accion.nombre_plato}" para retirar.`
+                        });
+                        break;
+                    }
+
+                    await this.quitarItem(idPedido, plato.id_plato, accion.notas, accion.cantidad);
+                    operaciones.push({
+                        accion: "quitar",
+                        exito: true,
+                        nombre_solicitado: accion.nombre_plato,
+                        plato_oficial: plato.nombre_oficial,
+                        cantidad: accion.cantidad,
+                        notas: accion.notas,
+                        mensaje: `Se retiró ${accion.cantidad ? `${accion.cantidad}x ` : ""}${plato.nombre_oficial} del pedido.`
+                    });
+                    break;
+                }
+
+                case "confirmar": {
+                    const ok = await this.confirmarPedido(idPedido);
+                    operaciones.push({
+                        accion: "confirmar",
+                        exito: ok,
+                        mensaje: ok
+                            ? "Pedido confirmado exitosamente y enviado a cocina."
+                            : "No se pudo confirmar el pedido porque el carrito está vacío o el total es cero."
+                    });
+                    break;
+                }
+
+                case "cancelar_todo": {
+                    await this.cancelarTodo(idPedido);
+                    operaciones.push({
+                        accion: "cancelar_todo",
+                        exito: true,
+                        mensaje: "Se vació y canceló todo el pedido activo."
+                    });
+                    break;
+                }
+
+                case "ver_carrito": {
+                    operaciones.push({
+                        accion: "ver_carrito",
+                        exito: true,
+                        mensaje: "Consulta del estado actual de la comanda."
+                    });
+                    break;
+                }
+            }
+        }
+
+        const carrito = await this.obtenerResumenCarrito(idSesion);
+        return {
+            carrito,
+            operaciones
+        };
+    }
+
+    /**
+     * Procesa una lista de acciones de pedido (compatibilidad anterior)
      */
     static async procesarAcciones(
         idSesion: string,
         clienteId: string,
         acciones: AccionItemPedido[] = []
     ): Promise<ResumenCarrito | null> {
-        const idPedido = await this.obtenerOCrearPedidoActivo(idSesion, clienteId);
-
-        for (const accion of acciones) {
-            switch (accion.accion) {
-                case "agregar": {
-                    if (accion.nombre_plato) {
-                        const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
-                        if (plato) {
-                            await this.agregarItem(
-                                idPedido,
-                                plato.id_plato,
-                                plato.precio,
-                                accion.cantidad || 1,
-                                accion.notas
-                            );
-                        }
-                    }
-                    break;
-                }
-                case "quitar": {
-                    if (accion.nombre_plato) {
-                        const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
-                        if (plato) {
-                            await this.quitarItem(idPedido, plato.id_plato, accion.notas, accion.cantidad);
-                        }
-                    }
-                    break;
-                }
-                case "modificar_cantidad": {
-                    if (accion.nombre_plato && accion.cantidad !== undefined) {
-                        const plato = await this.buscarPlatoPorNombre(accion.nombre_plato);
-                        if (plato) {
-                            await this.modificarCantidad(idPedido, plato.id_plato, accion.cantidad, accion.notas);
-                        }
-                    }
-                    break;
-                }
-                case "confirmar": {
-                    await this.confirmarPedido(idPedido);
-                    break;
-                }
-                case "cancelar_todo": {
-                    await this.cancelarTodo(idPedido);
-                    break;
-                }
-                case "ver_carrito": {
-                    // Solo consulta
-                    break;
-                }
-            }
-        }
-
-        return await this.obtenerResumenCarrito(idSesion);
+        const resultado = await this.procesarAccionesConFeedback(idSesion, clienteId, acciones);
+        return resultado.carrito;
     }
 
     /**
-     * Formatea el carrito como texto para el contexto de la IA
+     * Formatea el carrito como texto para el contexto de la IA y el resumen de comanda,
+     * incluyendo el reporte de acciones ejecutadas por las tools.
      */
-    static formatearParaPrompt(carrito: ResumenCarrito | null): string {
-        if (!carrito || carrito.items.length === 0) {
-            return "CARRITO / COMANDA ACTUAL: El carrito está vacío. Aún no se han agregado platos.";
+    static formatearParaPrompt(carrito: ResumenCarrito | null, operaciones?: ResultadoOperacionPedido[]): string {
+        let feedbackReporte = "";
+        if (operaciones && operaciones.length > 0) {
+            const lineasOps = operaciones.map(op => {
+                if (op.exito) {
+                    return `✓ [ACCIÓN REALIZADA CON ÉXITO] ${op.mensaje}`;
+                } else {
+                    return `✗ [ACCIÓN FALLIDA / NO REALIZADA] ${op.mensaje}`;
+                }
+            }).join("\n");
+
+            feedbackReporte = `REPORTE DE ACCIONES EJECUTADAS POR EL SISTEMA (FEEDBACK DE LA HERRAMIENTA DE PEDIDOS):
+${lineasOps}
+
+`;
         }
 
-        const lineasItems = carrito.items.map((it, idx) => {
-            const notaStr = it.notas ? ` [Nota especial: ${it.notas}]` : "";
-            return `• Fila ${idx + 1}: ${it.cantidad}x ${it.nombre_oficial}${notaStr} — S/ ${it.precio_unitario.toFixed(2)} c/u (Subtotal: S/ ${it.subtotal.toFixed(2)})`;
+        if (!carrito || carrito.items.length === 0) {
+            return `${feedbackReporte}CARRITO / COMANDA ACTUAL: El carrito está vacío. Aún no se han agregado platos.`;
+        }
+
+        const lineasItems = carrito.items.map((it) => {
+            let res = `• *${it.cantidad}x ${it.nombre_oficial}* — *S/ ${it.subtotal.toFixed(2)}*`;
+            if (it.cantidad > 1) {
+                res += `\n  ↳ _S/ ${it.precio_unitario.toFixed(2)} c/u_`;
+            }
+            if (it.notas) {
+                res += `\n  ↳ _Nota: ${it.notas}_`;
+            }
+            return res;
         }).join("\n");
 
-        return `ESTADO ACTUAL DE LA COMANDA / PEDIDO (Base de datos oficial):
+        return `${feedbackReporte}ESTADO ACTUAL DE LA COMANDA / PEDIDO (Base de datos oficial):
+*TU PEDIDO:*
 ${lineasItems}
-TOTAL MATEMÁTICO: S/ ${carrito.total.toFixed(2)} (${carrito.cantidad_items} ${carrito.cantidad_items === 1 ? 'porción' : 'porciones'} en total)
-ESTADO: ${carrito.estado === 'confirmado' ? 'CONFIRMADO (Listo para cocina)' : 'EN PROCESO (Abierto)'}`;
+──────────────────
+*TOTAL: S/ ${carrito.total.toFixed(2)}*
+(Estado: ${carrito.estado === 'confirmado' ? 'CONFIRMADO' : 'EN PROCESO'})`;
     }
 }
 

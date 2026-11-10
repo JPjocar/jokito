@@ -274,4 +274,56 @@ export class DishService {
             client.release();
         }
     }
+
+    /**
+     * Crea una nueva categoría canónica si no existe
+     */
+    static async crearCategoria(nombre: string, descripcion?: string) {
+        const nombreLimpio = nombre.trim();
+        if (!nombreLimpio) {
+            throw new Error("El nombre de la categoría es obligatorio.");
+        }
+
+        // Verificar si ya existe (case-insensitive)
+        const existe = await pool.query(
+            `SELECT id_categoria, nombre, descripcion FROM categorias_canonicas WHERE LOWER(nombre) = LOWER($1);`,
+            [nombreLimpio]
+        );
+        if (existe.rows.length > 0) {
+            return existe.rows[0];
+        }
+
+        const res = await pool.query(
+            `INSERT INTO categorias_canonicas (nombre, descripcion) VALUES ($1, $2) RETURNING id_categoria, nombre, descripcion;`,
+            [nombreLimpio, descripcion || null]
+        );
+        return res.rows[0];
+    }
+
+    /**
+     * Crea una nueva sección de la carta si no existe
+     */
+    static async crearSeccion(nombre: string, descripcion?: string) {
+        const nombreLimpio = nombre.trim();
+        if (!nombreLimpio) {
+            throw new Error("El nombre de la sección es obligatorio.");
+        }
+
+        // Verificar si ya existe (case-insensitive)
+        const existe = await pool.query(
+            `SELECT id_seccion, nombre, descripcion FROM secciones_menu WHERE LOWER(nombre) = LOWER($1);`,
+            [nombreLimpio]
+        );
+        if (existe.rows.length > 0) {
+            return existe.rows[0];
+        }
+
+        const res = await pool.query(
+            `INSERT INTO secciones_menu (nombre, descripcion) VALUES ($1, $2) RETURNING id_seccion, nombre, descripcion;`,
+            [nombreLimpio, descripcion || null]
+        );
+        return res.rows[0];
+    }
 }
+
+

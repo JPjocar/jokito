@@ -52,4 +52,57 @@ export class DishController {
             next(error);
         }
     }
+
+    /**
+     * POST /api/categorias
+     * Registra una nueva categoría canónica
+     */
+    static async createCategory(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            const { nombre, descripcion } = req.body;
+            if (!nombre || typeof nombre !== "string" || nombre.trim().length === 0) {
+                res.status(400).json({ success: false, error: "El nombre de la categoría es obligatorio." });
+                return;
+            }
+            const categoria = await DishService.crearCategoria(nombre, descripcion);
+            res.status(201).json({
+                success: true,
+                mensaje: `Categoría "${categoria.nombre}" registrada correctamente.`,
+                categoria
+            });
+        } catch (error: any) {
+            if (error.message && error.message.includes("obligatorio")) {
+                res.status(400).json({ success: false, error: error.message });
+                return;
+            }
+            next(error);
+        }
+    }
+
+    /**
+     * POST /api/secciones
+     * Registra una nueva sección de carta
+     */
+    static async createSection(req: Request, res: Response, next: NextFunction): Promise<void> {
+        try {
+            const { nombre, descripcion } = req.body;
+            if (!nombre || typeof nombre !== "string" || nombre.trim().length === 0) {
+                res.status(400).json({ success: false, error: "El nombre de la sección es obligatorio." });
+                return;
+            }
+            const seccion = await DishService.crearSeccion(nombre, descripcion);
+            res.status(201).json({
+                success: true,
+                mensaje: `Sección "${seccion.nombre}" registrada correctamente.`,
+                seccion
+            });
+        } catch (error: any) {
+            if (error.message && error.message.includes("obligatorio")) {
+                res.status(400).json({ success: false, error: error.message });
+                return;
+            }
+            next(error);
+        }
+    }
 }
+
