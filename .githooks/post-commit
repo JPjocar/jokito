@@ -1,0 +1,6 @@
+#!/bin/sh
+root=$(git rev-parse --show-toplevel) || exit 1
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0
+target=$(git config --get jokito.deployBranch) || target=deploy-local
+[ "$branch" = "$target" ] || exit 0
+exec node "$root/scripts/local-pipeline.mjs" deploy --from-hook

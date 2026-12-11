@@ -1,12 +1,16 @@
 import { Router } from "express";
 import { DishController } from "../controllers/dish.controller.js";
-
-export const dishRouter = Router();
-
-dishRouter.get("/platos/metadata", DishController.getMetadata);
-dishRouter.get("/platos", DishController.listDishes);
-dishRouter.post("/platos", DishController.createDish);
-dishRouter.post("/categorias", DishController.createCategory);
-dishRouter.post("/secciones", DishController.createSection);
-
-
+import { requireAdmin,rateLimit,sameOrigin } from "../middleware/security.js";
+export const dishRouter=Router();
+dishRouter.use(rateLimit(120,60000),sameOrigin,requireAdmin);
+dishRouter.get("/restaurante",DishController.getRestaurant);
+dishRouter.put("/restaurante",DishController.saveRestaurant);
+dishRouter.get("/platos/metadata",DishController.getMetadata);
+dishRouter.get("/platos",DishController.listDishes);
+dishRouter.post("/platos",DishController.createDish);
+dishRouter.patch("/platos/:id",DishController.updateDish);
+dishRouter.post("/categorias",DishController.createCategory);
+dishRouter.post("/secciones",DishController.createSection);
+dishRouter.patch("/ingredientes/:id",DishController.updateIngredient);
+dishRouter.get("/cocina",DishController.kitchen);
+dishRouter.patch("/cocina/:id",DishController.advanceKitchen);

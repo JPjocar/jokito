@@ -1,20 +1,35 @@
 {
   "name": "jokito",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Asistente de restaurante con pedidos transaccionales",
+  "main": "dist/main.js",
   "scripts": {
     "dev": "tsx watch main.ts",
-    "start": "tsx main.ts",
-    "chat": "tsx chat.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/main.js",
+    "chat": "node dist/chat.js",
+    "search": "node dist/search.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "test:integration": "npm run build && node --test dist/tests/integration.test.js",
+    "test:ai": "npm run build && node tests/ai.acceptance.mjs",
+    "test:local": "node --test tests/local-pipeline.test.mjs",
+    "local:setup": "node scripts/local-pipeline.mjs setup",
+    "local:ci": "node scripts/local-pipeline.mjs ci --worktree",
+    "local:deploy": "node scripts/local-pipeline.mjs deploy --worktree",
+    "local:status": "node scripts/local-pipeline.mjs status",
+    "local:logs": "node scripts/local-pipeline.mjs logs",
+    "local:stop": "node scripts/local-pipeline.mjs stop",
+    "local:rollback": "node scripts/local-pipeline.mjs rollback",
+    "local:trust": "node scripts/local-pipeline.mjs trust",
+    "db:migrate": "node dist/src/scripts/migrate.js",
+    "embeddings": "node dist/generate-embeddings.js"
   },
   "keywords": [],
   "type": "module",
   "dependencies": {
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "nodemon": "^3.1.14",
     "openai": "^7.15.0",
     "pg": "^8.23.0",
     "pgvector": "^0.3.0"
@@ -25,5 +40,8 @@
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.15"
   }
 }

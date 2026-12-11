@@ -1,0 +1,11 @@
+{
+    admin off
+    auto_https disable_redirects
+    default_sni {$LOCAL_HTTPS_HOST}
+    skip_install_trust
+}
+
+https://{$LOCAL_HTTPS_HOST} {
+    tls internal
+    reverse_proxy app:3000
+}

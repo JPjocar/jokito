@@ -1,62 +1,23 @@
-import express, { type Request, type Response, type NextFunction } from "express";
-import "dotenv/config";
-import { searchRouter } from "./src/routes/search.routes.js";
-import { dishRouter } from "./src/routes/dish.routes.js";
-import { pool } from "./src/config/db.js";
-
-const app = express();
-const PORT = Number(process.env.PORT) || 3000;
-
-// Middlewares globales
-app.use(express.json());
-app.use(express.static("public"));
-
-// Logger simple de peticiones en consola
-app.use((req: Request, _res: Response, next: NextFunction) => {
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-    next();
-});
-
-// Rutas de API y administración
-app.use("/", searchRouter);
-app.use("/api", dishRouter);
-
-// Ruta directa para el panel de administración
-app.get("/admin", (_req: Request, res: Response) => {
-    res.sendFile("admin.html", { root: "public" });
-});
-
-// Healthcheck
-app.get("/health", (_req: Request, res: Response) => {
-    res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
-});
-
-// Middleware centralizado de manejo de errores
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error("Error no controlado en la aplicación:", err);
-    res.status(500).json({
-        success: false,
-        error: "Error interno del servidor al procesar la solicitud."
-    });
-});
-
-// Inicio del servidor
-const server = app.listen(PORT, () => {
-    console.log(`\n🚀 Servidor corriendo exitosamente en http://localhost:${PORT}`);
-    console.log(`📍 Endpoint disponible: POST http://localhost:${PORT}/home`);
-    console.log(`💡 Ejemplo de body JSON: { "mensaje": "quiero algo con mariscos que sea fresco" }\n`);
-});
-
-// Cierre controlado (Graceful Shutdown)
-async function gracefulShutdown(signal: string) {
-    console.log(`\n[${signal}] Cerrando servidor de forma segura...`);
-    server.close(async () => {
-        console.log("Servidor HTTP cerrado.");
-        await pool.end();
-        console.log("Conexiones de PostgreSQL cerradas.");
-        process.exit(0);
-    });
+import { createApp } from "./src/app.js";
+import { validateEnvironment } from "./src/config/env.js";
+import { pool, verifyDatabaseSchema } from "./src/config/db.js";
+async function start():Promise<void> {
+    validateEnvironment();
+    const port=Number(process.env.PORT||3000);
+    if(!Number.isInteger(port)||port<1||port>65535)throw new Error("PORT inválido.");
+    await verifyDatabaseSchema();
+    const server=createApp().listen(port,()=>console.log("Jokito disponible en http://localhost:"+port));
+    server.on("error",error=>{console.error(error.message);process.exitCode=1;void pool.end();});
+    let closing=false;
+    function shutdown():void {
+        if(closing)return;closing=true;
+        const deadline=setTimeout(()=>process.exit(1),125000);deadline.unref();
+        server.close(()=>{void pool.end().then(()=>{clearTimeout(deadline);process.exitCode=0;}).catch(()=>process.exit(1));});
+    }
+    process.on("SIGINT",shutdown);process.on("SIGTERM",shutdown);
 }
-
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+void start().catch(async(error:unknown)=>{
+    console.error("No se pudo iniciar Jokito:",error instanceof Error?error.message:error);
+    process.exitCode=1;
+    await pool.end();
+});

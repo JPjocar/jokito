@@ -1,329 +1,132 @@
 import pgvector from "pgvector/pg";
-import { pool, ensureVectorTypes } from "../config/db.js";
+import { pool, transaction } from "../config/db.js";
+import { AppError, invariant } from "../lib/errors.js";
+import * as v from "../lib/validation.js";
+import { normalize } from "../domain/order.js";
 import { AiService } from "./ai.service.js";
-
-export interface IngredienteInput {
-    nombre: string;
-    es_principal: boolean;
-    alergeno?: string;
+import { TEMPERATURAS,SABORES,TEXTURAS,TECNICAS,TIPOS_OCASION,TIPOS_ALERGENO } from "../types/menu.types.js";
+export interface IngredientInput {nombre:string;es_principal:boolean;alergenos:string[];alergenos_verificados:boolean}
+export interface DishInput {
+    nombre_oficial:string;id_categoria:number;id_seccion:number|null;precio:number;disponible_venta:boolean;
+    nivel_picante:number;tiempo_preparacion_minutos:number;temperatura:string;es_vegetariano:boolean;es_vegano:boolean;
+    sabores:string[];texturas:string[];tecnicas:string[];ocasiones:string[];alias_busqueda:string[];
+    ingredientes:IngredientInput[];receta_verificada:boolean;
 }
-
-export interface CrearPlatoInput {
-    nombre_oficial: string;
-    id_categoria: number;
-    id_seccion?: number | null;
-    precio: number;
-    disponible_venta?: boolean;
-    nivel_picante?: number;
-    tiempo_preparacion_minutos?: number;
-    temperatura: string;
-    es_vegetariano?: boolean;
-    es_vegano?: boolean;
-    sabores?: string[];
-    texturas?: string[];
-    tecnicas?: string[];
-    ocasiones?: string[];
-    alias_busqueda?: string[];
-    ingredientes?: IngredienteInput[];
+export function parseDish(input:unknown):DishInput {
+    const a=v.object(input);
+    v.keys(a,["nombre_oficial","id_categoria","id_seccion","precio","disponible_venta","nivel_picante","tiempo_preparacion_minutos",
+        "temperatura","es_vegetariano","es_vegano","sabores","texturas","tecnicas","ocasiones","alias_busqueda","ingredientes","receta_verificada"]);
+    if(!Array.isArray(a.ingredientes)||a.ingredientes.length>60) throw new AppError(400,"Ingredientes: lista de hasta 60 elementos.");
+    const data:DishInput={
+        nombre_oficial:v.text(a.nombre_oficial,"nombre_oficial"),id_categoria:v.number(a.id_categoria,"id_categoria",1,2147483647,true),
+        id_seccion:a.id_seccion==null?null:v.number(a.id_seccion,"id_seccion",1,2147483647,true),
+        precio:v.number(a.precio,"precio",0,999999.99),disponible_venta:v.boolean(a.disponible_venta??true,"disponible_venta"),
+        nivel_picante:v.number(a.nivel_picante??0,"nivel_picante",0,3,true),
+        tiempo_preparacion_minutos:v.number(a.tiempo_preparacion_minutos??15,"tiempo_preparacion_minutos",1,180,true),
+        temperatura:v.choice(a.temperatura??"frío",TEMPERATURAS,"temperatura"),
+        es_vegetariano:v.boolean(a.es_vegetariano??false,"es_vegetariano"),es_vegano:v.boolean(a.es_vegano??false,"es_vegano"),
+        sabores:v.strings(a.sabores??[],"sabores",SABORES),texturas:v.strings(a.texturas??[],"texturas",TEXTURAS),
+        tecnicas:v.strings(a.tecnicas??[],"tecnicas",TECNICAS),ocasiones:v.strings(a.ocasiones??[],"ocasiones",TIPOS_OCASION),
+        alias_busqueda:v.strings(a.alias_busqueda??[],"alias_busqueda",undefined,20),
+        ingredientes:a.ingredientes.map(raw=>{const i=v.object(raw);v.keys(i,["nombre","es_principal","alergenos","alergenos_verificados"]);return {
+            nombre:v.text(i.nombre,"ingrediente.nombre"),es_principal:v.boolean(i.es_principal??true,"es_principal"),
+            alergenos:v.strings(i.alergenos??[],"alergenos",TIPOS_ALERGENO),
+            alergenos_verificados:v.boolean(i.alergenos_verificados??false,"alergenos_verificados"),
+        }}),
+        receta_verificada:v.boolean(a.receta_verificada??false,"receta_verificada"),
+    };
+    if(Math.abs(data.precio*100-Math.round(data.precio*100))>1e-6) throw new AppError(400,"El precio debe tener como máximo dos decimales.");
+    if(data.es_vegano)data.es_vegetariano=true;
+    if(new Set(data.ingredientes.map(i=>normalize(i.nombre))).size!==data.ingredientes.length) throw new AppError(400,"Hay ingredientes duplicados.");
+    if(data.receta_verificada && (!data.ingredientes.length||data.ingredientes.some(i=>!i.alergenos_verificados))) throw new AppError(400,"Verifica los ingredientes antes de confirmar la ficha técnica.");
+    return data;
 }
-
+export function dishText(d:Pick<DishInput,"nombre_oficial"|"ingredientes"|"sabores"|"texturas"|"tecnicas"|"ocasiones"|"alias_busqueda"|"temperatura"|"nivel_picante"|"es_vegetariano"|"es_vegano">,category:string,section:string|null):string {
+    return JSON.stringify({nombre:d.nombre_oficial,categoria:category,seccion:section,alias:d.alias_busqueda,
+        ingredientes:d.ingredientes.map(i=>i.nombre),sabores:d.sabores,texturas:d.texturas,tecnicas:d.tecnicas,
+        ocasiones:d.ocasiones,temperatura:d.temperatura,picante:d.nivel_picante,vegetariano:d.es_vegetariano,vegano:d.es_vegano});
+}
 export class DishService {
-    /**
-     * Obtiene los metadatos de categorías, secciones, alérgenos y tipos para alimentar el formulario
-     */
-    static async obtenerMetadatos() {
-        const [catRes, secRes, ingRes] = await Promise.all([
-            pool.query(`SELECT id_categoria, nombre, descripcion FROM categorias_canonicas ORDER BY id_categoria ASC;`),
-            pool.query(`SELECT id_seccion, nombre, descripcion FROM secciones_menu ORDER BY id_seccion ASC;`),
-            pool.query(`SELECT DISTINCT nombre, alergeno_principal FROM ingredientes ORDER BY nombre ASC;`)
+    static async obtenerContextoCarta() {
+        const [cats,secs,platos]=await Promise.all([
+            pool.query("SELECT nombre FROM categorias_canonicas ORDER BY nombre"),
+            pool.query("SELECT nombre FROM secciones_menu ORDER BY nombre"),
+            pool.query("SELECT nombre_oficial,COALESCE(alias_busqueda,'{}') AS alias_busqueda,disponible_venta FROM platos ORDER BY nombre_oficial"),
         ]);
-
-        return {
-            categorias: catRes.rows,
-            secciones: secRes.rows,
-            ingredientes_existentes: ingRes.rows,
-            temperaturas: ["frío", "caliente", "tibio", "helado", "ambiente"],
-            sabores: ["salado", "dulce", "ácido", "amargo", "umami"],
-            texturas: ["crujiente", "cremoso", "líquido", "fibroso", "esponjoso", "gelatinoso", "seco", "jugoso"],
-            tecnicas: ["frito", "horneado", "parrilla", "brasa", "hervido", "salteado", "crudo", "al_vapor"],
-            ocasiones: ["entrada", "plato_fuerte", "piqueo", "desayuno", "postre", "resaca", "ligero", "contundente"],
-            alergenos: ["ninguno", "mariscos", "pescado", "gluten", "lacteos", "huevo", "soya", "frutos_secos"]
-        };
+        return {categorias:cats.rows.map(r=>r.nombre as string),secciones:secs.rows.map(r=>r.nombre as string),
+            platos:platos.rows as {nombre_oficial:string;alias_busqueda:string[];disponible_venta:boolean}[]};
     }
-
-    /**
-     * Lista todos los platos registrados con sus categorías, ingredientes y alérgenos
-     */
+    static async obtenerMetadatos() {
+        const [cats,secs,ings]=await Promise.all([
+            pool.query("SELECT * FROM categorias_canonicas ORDER BY nombre"),
+            pool.query("SELECT * FROM secciones_menu ORDER BY nombre"),
+            pool.query("SELECT id_ingrediente,nombre,alergenos,alergenos_verificados FROM ingredientes ORDER BY nombre")]);
+        return {categorias:cats.rows,secciones:secs.rows,ingredientes_existentes:ings.rows,temperaturas:TEMPERATURAS,
+            sabores:SABORES,texturas:TEXTURAS,tecnicas:TECNICAS,ocasiones:TIPOS_OCASION,alergenos:TIPOS_ALERGENO};
+    }
     static async listarPlatos() {
-        const res = await pool.query(`
-            SELECT 
-                p.id_plato,
-                p.nombre_oficial,
-                c.nombre AS categoria,
-                s.nombre AS seccion,
-                p.precio::numeric AS precio,
-                p.disponible_venta,
-                p.nivel_picante,
-                p.temperatura,
-                p.tiempo_preparacion_minutos,
-                p.es_vegetariano,
-                p.es_vegano,
-                p.sabores::text[] AS sabores,
-                p.texturas::text[] AS texturas,
-                p.tecnicas::text[] AS tecnicas,
-                p.ocasiones::text[] AS ocasiones,
-                p.alias_busqueda,
-                ARRAY_AGG(DISTINCT ing.nombre) FILTER (WHERE i.es_ingrediente_principal = TRUE) AS principales,
-                ARRAY_AGG(DISTINCT ing.nombre) FILTER (WHERE i.es_ingrediente_principal = FALSE) AS secundarios,
-                ARRAY_AGG(DISTINCT ing.alergeno_principal::text) FILTER (WHERE ing.alergeno_principal IS NOT NULL AND ing.alergeno_principal != 'ninguno') AS alergenos,
-                (p.embedding IS NOT NULL) AS tiene_embedding,
-                p.created_at
-            FROM platos p
-            LEFT JOIN categorias_canonicas c ON p.id_categoria = c.id_categoria
-            LEFT JOIN secciones_menu s ON p.id_seccion = s.id_seccion
-            LEFT JOIN plato_ingrediente i ON p.id_plato = i.id_plato
-            LEFT JOIN ingredientes ing ON i.id_ingrediente = ing.id_ingrediente
-            GROUP BY p.id_plato, c.nombre, s.nombre
-            ORDER BY c.nombre, p.nombre_oficial ASC;
-        `);
-
-        return res.rows;
+        const {rows}=await pool.query(`SELECT p.id_plato,p.nombre_oficial,p.precio,p.disponible_venta,p.receta_verificada,
+            p.es_vegetariano,p.es_vegano,p.nivel_picante,p.temperatura,p.tiempo_preparacion_minutos,
+            c.nombre AS categoria,s.nombre AS seccion,p.alias_busqueda,(p.embedding IS NOT NULL) AS tiene_embedding
+            FROM platos p JOIN categorias_canonicas c USING(id_categoria) LEFT JOIN secciones_menu s USING(id_seccion)
+            ORDER BY c.nombre,p.nombre_oficial`);
+        return rows;
     }
-
-    /**
-     * Registra un nuevo plato, gestiona sus ingredientes y genera automáticamente su vector embedding
-     */
-    static async crearPlato(data: CrearPlatoInput) {
-        await ensureVectorTypes();
-
-        if (!data.nombre_oficial || data.nombre_oficial.trim().length === 0) {
-            throw new Error("El nombre oficial del plato es obligatorio.");
-        }
-        if (data.precio === undefined || isNaN(Number(data.precio)) || Number(data.precio) < 0) {
-            throw new Error("El precio debe ser un número válido mayor o igual a 0.");
-        }
-        if (!data.id_categoria) {
-            throw new Error("Debe seleccionar una categoría canónica válida.");
-        }
-
-        const client = await pool.connect();
-        try {
-            await client.query("BEGIN");
-
-            // 1. Obtener nombres de categoría y sección para el texto del embedding
-            const catRes = await client.query(
-                `SELECT nombre FROM categorias_canonicas WHERE id_categoria = $1;`,
-                [data.id_categoria]
-            );
-            const nombreCategoria = catRes.rows[0]?.nombre || "general";
-
-            let nombreSeccion = "general";
-            if (data.id_seccion) {
-                const secRes = await client.query(
-                    `SELECT nombre FROM secciones_menu WHERE id_seccion = $1;`,
-                    [data.id_seccion]
-                );
-                nombreSeccion = secRes.rows[0]?.nombre || "general";
-            }
-
-            // 2. Insertar plato inicial sin embedding para obtener id_plato
-            const insertPlatoSql = `
-                INSERT INTO platos (
-                    nombre_oficial,
-                    id_categoria,
-                    id_seccion,
-                    precio,
-                    disponible_venta,
-                    nivel_picante,
-                    tiempo_preparacion_minutos,
-                    temperatura,
-                    es_vegetariano,
-                    es_vegano,
-                    sabores,
-                    texturas,
-                    tecnicas,
-                    ocasiones,
-                    alias_busqueda
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-                RETURNING id_plato, nombre_oficial, precio;
-            `;
-
-            const platoRes = await client.query(insertPlatoSql, [
-                data.nombre_oficial.trim(),
-                data.id_categoria,
-                data.id_seccion || null,
-                Number(data.precio),
-                data.disponible_venta ?? true,
-                data.nivel_picante ?? 0,
-                data.tiempo_preparacion_minutos ?? 15,
-                data.temperatura || "frío",
-                data.es_vegetariano ?? false,
-                data.es_vegano ?? false,
-                data.sabores || [],
-                data.texturas || [],
-                data.tecnicas || [],
-                data.ocasiones || [],
-                data.alias_busqueda || []
-            ]);
-
-            const idPlato = platoRes.rows[0].id_plato;
-
-            // 3. Procesar y vincular ingredientes
-            const listaIngredientesNombres: string[] = [];
-
-            if (data.ingredientes && Array.isArray(data.ingredientes)) {
-                for (const ing of data.ingredientes) {
-                    const nombreLimpio = ing.nombre?.trim();
-                    if (!nombreLimpio) continue;
-
-                    listaIngredientesNombres.push(nombreLimpio);
-
-                    // Buscar o insertar ingrediente
-                    const ingExistente = await client.query(
-                        `SELECT id_ingrediente FROM ingredientes WHERE LOWER(nombre) = LOWER($1);`,
-                        [nombreLimpio]
-                    );
-
-                    let idIngrediente: number;
-                    if (ingExistente.rows.length > 0) {
-                        idIngrediente = ingExistente.rows[0].id_ingrediente;
-                        if (ing.alergeno && ing.alergeno !== "ninguno") {
-                            await client.query(
-                                `UPDATE ingredientes SET alergeno_principal = $1 WHERE id_ingrediente = $2;`,
-                                [ing.alergeno, idIngrediente]
-                            );
-                        }
-                    } else {
-                        const nuevoIngRes = await client.query(
-                            `INSERT INTO ingredientes (nombre, alergeno_principal) VALUES ($1, $2) RETURNING id_ingrediente;`,
-                            [nombreLimpio, ing.alergeno || "ninguno"]
-                        );
-                        idIngrediente = nuevoIngRes.rows[0].id_ingrediente;
-                    }
-
-                    // Vincular en plato_ingrediente
-                    await client.query(
-                        `INSERT INTO plato_ingrediente (id_plato, id_ingrediente, es_ingrediente_principal)
-                         VALUES ($1, $2, $3)
-                         ON CONFLICT (id_plato, id_ingrediente) DO UPDATE 
-                         SET es_ingrediente_principal = EXCLUDED.es_ingrediente_principal;`,
-                        [idPlato, idIngrediente, ing.es_principal ?? true]
-                    );
+    static async crearPlato(input:unknown) {
+        const d=parseDish(input);
+        const [cat,sec]=await Promise.all([pool.query("SELECT nombre FROM categorias_canonicas WHERE id_categoria=$1",[d.id_categoria]),
+            d.id_seccion?pool.query("SELECT nombre FROM secciones_menu WHERE id_seccion=$1",[d.id_seccion]):Promise.resolve({rows:[]})]);
+        if(!cat.rows.length || d.id_seccion&&!sec.rows.length) throw new AppError(400,"Categoría o sección inexistente.");
+        // Network work happens before BEGIN; no database connection waits on OpenAI.
+        const embedding=await AiService.generarEmbedding(dishText(d,cat.rows[0].nombre,sec.rows[0]?.nombre??null));
+        return transaction(async c=>{
+            const plato=await c.query(`INSERT INTO platos(nombre_oficial,id_categoria,id_seccion,precio,disponible_venta,
+                nivel_picante,tiempo_preparacion_minutos,temperatura,es_vegetariano,es_vegano,sabores,texturas,tecnicas,ocasiones,alias_busqueda,receta_verificada,embedding)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id_plato,nombre_oficial,precio`,
+                [d.nombre_oficial,d.id_categoria,d.id_seccion,d.precio,d.disponible_venta,d.nivel_picante,d.tiempo_preparacion_minutos,
+                    d.temperatura,d.es_vegetariano,d.es_vegano,d.sabores,d.texturas,d.tecnicas,d.ocasiones,d.alias_busqueda,d.receta_verificada,pgvector.toSql(embedding)]);
+            // Consistent ordering avoids deadlocks between two creations sharing ingredients.
+            for(const ing of [...d.ingredientes].sort((a,b)=>normalize(a.nombre).localeCompare(normalize(b.nombre)))) {
+                await c.query("INSERT INTO ingredientes(nombre,alergenos,alergenos_verificados) VALUES($1,$2,$3) ON CONFLICT(LOWER(nombre)) DO NOTHING",[ing.nombre,ing.alergenos,ing.alergenos_verificados]);
+                const existing=await c.query("SELECT id_ingrediente,alergenos,alergenos_verificados FROM ingredientes WHERE LOWER(nombre)=LOWER($1) FOR SHARE",[ing.nombre]);
+                const row=existing.rows[0];
+                invariant(row,"No se pudo recuperar el ingrediente.");
+                if(JSON.stringify([...row.alergenos].sort())!==JSON.stringify([...ing.alergenos].sort()) || row.alergenos_verificados!==ing.alergenos_verificados) {
+                    throw new AppError(409,"Los datos de "+ing.nombre+" difieren de su ficha compartida. Actualiza primero el ingrediente.","INGREDIENT_CONFLICT");
                 }
+                await c.query("INSERT INTO plato_ingrediente(id_plato,id_ingrediente,es_ingrediente_principal) VALUES($1,$2,$3)",[plato.rows[0].id_plato,row.id_ingrediente,ing.es_principal]);
             }
-
-            // 4. Formular el texto enriquecido para el embedding vectorial
-            const aliasStr = (data.alias_busqueda && data.alias_busqueda.length > 0)
-                ? `(alias: ${data.alias_busqueda.join(", ")})`
-                : "";
-
-            const ingredientesStr = listaIngredientesNombres.length > 0
-                ? listaIngredientesNombres.join(", ")
-                : "ingredientes de la casa";
-
-            const descriptorPicor = (nivel: number) => {
-                switch (nivel) {
-                    case 0: return "sin picor, no pica, suave";
-                    case 1: return "toque ligero de picante, picor suave";
-                    case 2: return "picante moderado";
-                    case 3: return "muy picante, picor intenso";
-                    default: return "sin picor";
-                }
-            };
-
-            const descriptorDieta = (veg: boolean, vegAn: boolean) => {
-                if (vegAn) return "100% vegano, vegetariano, a base de plantas";
-                if (veg) return "vegetariano, sin carne ni mariscos";
-                return "no vegetariano, contiene proteína animal/marina";
-            };
-
-            const textoSemantico = `
-[Identidad]: ${data.nombre_oficial.trim()} ${aliasStr}
-[Categoría]: ${nombreCategoria} | [Sección de carta]: ${nombreSeccion}
-[Composición]: ${ingredientesStr}
-[Sabor]: ${(data.sabores || []).join(", ") || "equilibrado"}
-[Textura]: ${(data.texturas || []).join(", ") || "estándar"}
-[Temperatura]: ${data.temperatura || "ambiente"}
-[Técnica]: ${(data.tecnicas || []).join(", ") || "cocina tradicional"}
-[Ocasión]: ${(data.ocasiones || []).join(", ") || "cualquier momento"}
-[Picor]: ${descriptorPicor(data.nivel_picante ?? 0)}
-[Dieta]: ${descriptorDieta(!!data.es_vegetariano, !!data.es_vegano)}
-            `.trim();
-
-            // 5. Calcular embedding con OpenAI
-            const embedding = await AiService.generarEmbedding(textoSemantico);
-
-            // 6. Actualizar el plato con su embedding vectorial
-            await client.query(
-                `UPDATE platos SET embedding = $1 WHERE id_plato = $2;`,
-                [pgvector.toSql(embedding), idPlato]
-            );
-
-            await client.query("COMMIT");
-
-            return {
-                id_plato: idPlato,
-                nombre_oficial: data.nombre_oficial.trim(),
-                precio: Number(data.precio),
-                vectorizado: true
-            };
-        } catch (error) {
-            await client.query("ROLLBACK");
-            throw error;
-        } finally {
-            client.release();
-        }
+            return {...plato.rows[0],vectorizado:true};
+        });
     }
-
-    /**
-     * Crea una nueva categoría canónica si no existe
-     */
-    static async crearCategoria(nombre: string, descripcion?: string) {
-        const nombreLimpio = nombre.trim();
-        if (!nombreLimpio) {
-            throw new Error("El nombre de la categoría es obligatorio.");
-        }
-
-        // Verificar si ya existe (case-insensitive)
-        const existe = await pool.query(
-            `SELECT id_categoria, nombre, descripcion FROM categorias_canonicas WHERE LOWER(nombre) = LOWER($1);`,
-            [nombreLimpio]
-        );
-        if (existe.rows.length > 0) {
-            return existe.rows[0];
-        }
-
-        const res = await pool.query(
-            `INSERT INTO categorias_canonicas (nombre, descripcion) VALUES ($1, $2) RETURNING id_categoria, nombre, descripcion;`,
-            [nombreLimpio, descripcion || null]
-        );
-        return res.rows[0];
+    static async crearTaxonomia(kind:"categoria"|"seccion",input:unknown) {
+        const a=v.object(input);v.keys(a,["nombre","descripcion"]);
+        const nombre=v.text(a.nombre,"nombre",100),descripcion=a.descripcion==null?null:v.text(a.descripcion,"descripcion",1000,true);
+        const table=kind==="categoria"?"categorias_canonicas":"secciones_menu",id=kind==="categoria"?"id_categoria":"id_seccion";
+        const {rows}=await pool.query(`INSERT INTO ${table}(nombre,descripcion) VALUES($1,$2)
+            ON CONFLICT(LOWER(nombre)) DO UPDATE SET nombre=${table}.nombre RETURNING ${id},nombre,descripcion`,[nombre,descripcion]);
+        return rows[0];
     }
-
-    /**
-     * Crea una nueva sección de la carta si no existe
-     */
-    static async crearSeccion(nombre: string, descripcion?: string) {
-        const nombreLimpio = nombre.trim();
-        if (!nombreLimpio) {
-            throw new Error("El nombre de la sección es obligatorio.");
-        }
-
-        // Verificar si ya existe (case-insensitive)
-        const existe = await pool.query(
-            `SELECT id_seccion, nombre, descripcion FROM secciones_menu WHERE LOWER(nombre) = LOWER($1);`,
-            [nombreLimpio]
-        );
-        if (existe.rows.length > 0) {
-            return existe.rows[0];
-        }
-
-        const res = await pool.query(
-            `INSERT INTO secciones_menu (nombre, descripcion) VALUES ($1, $2) RETURNING id_seccion, nombre, descripcion;`,
-            [nombreLimpio, descripcion || null]
-        );
-        return res.rows[0];
+    static async actualizarIngrediente(id:number,input:unknown):Promise<void> {
+        const a=v.object(input);v.keys(a,["alergenos","alergenos_verificados"]);
+        const allergens=v.strings(a.alergenos,"alergenos",TIPOS_ALERGENO),verified=v.boolean(a.alergenos_verificados,"alergenos_verificados");
+        await transaction(async c=>{
+            const updated=await c.query("UPDATE ingredientes SET alergenos=$2,alergenos_verificados=$3 WHERE id_ingrediente=$1 RETURNING id_ingrediente",[id,allergens,verified]);
+            invariant(updated.rowCount,"Ingrediente inexistente.");
+            await c.query("UPDATE platos SET receta_verificada=FALSE,updated_at=NOW() WHERE id_plato IN(SELECT id_plato FROM plato_ingrediente WHERE id_ingrediente=$1)",[id]);
+        });
+    }
+    static async actualizarPlato(id:string,input:unknown):Promise<void> {
+        const a=v.object(input);v.keys(a,["disponible_venta","receta_verificada"]);
+        if(!Object.keys(a).length) throw new AppError(400,"No hay cambios.");
+        const available=a.disponible_venta===undefined?null:v.boolean(a.disponible_venta,"disponible_venta");
+        const verified=a.receta_verificada===undefined?null:v.boolean(a.receta_verificada,"receta_verificada");
+        await transaction(async c=>{
+            const ingredients=await c.query(`SELECT i.id_ingrediente,i.alergenos_verificados FROM ingredientes i
+                JOIN plato_ingrediente pi USING(id_ingrediente) WHERE pi.id_plato=$1 ORDER BY i.id_ingrediente FOR SHARE OF i`,[id]);
+            if(verified && (!ingredients.rows.length || ingredients.rows.some(i=>!i.alergenos_verificados))) throw new AppError(400,"Verifica los ingredientes de la receta primero.");
+            const result=await c.query("UPDATE platos SET disponible_venta=COALESCE($2,disponible_venta),receta_verificada=COALESCE($3,receta_verificada),updated_at=NOW() WHERE id_plato=$1 RETURNING id_plato",[id,available,verified]);
+            invariant(result.rowCount,"Plato inexistente.");
+        });
     }
 }
-
-

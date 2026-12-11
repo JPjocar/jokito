@@ -1,14 +1,18 @@
 services:
   postgres:
     image: pgvector/pgvector:pg18
-    container_name: restaurant-db
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}
       POSTGRES_DB: restaurant
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
-      -  postgres_data:/var/lib/postgresql/data/18/data
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d restaurant"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 volumes:
-  postgres_data: 
+  postgres_data:

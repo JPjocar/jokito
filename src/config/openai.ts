@@ -1,11 +1,8 @@
 import OpenAI from "openai";
 import "dotenv/config";
-
-if (!process.env.OPENAI_API_KEY) {
-    console.warn("ADVERTENCIA: OPENAI_API_KEY no está definida en las variables de entorno.");
+import { AppError } from "../lib/errors.js";
+let client: OpenAI | undefined;
+export function getOpenAI(): OpenAI {
+    if (!process.env.OPENAI_API_KEY) throw new AppError(503, "El asistente no está disponible temporalmente.", "AI_UNAVAILABLE");
+    return client ??= new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20000, maxRetries: 1 });
 }
-
-export const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY
-});
-

@@ -1,0 +1,5 @@
+.githooks/* text eol=lf
+Dockerfile text eol=lf
+*.yaml text eol=lf
+*.mjs text eol=lf
+*.pdf binary

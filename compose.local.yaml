@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jokito
+      POSTGRES_PASSWORD: ${STAGE_DB_PASSWORD:?Run npm run local:setup}
+      POSTGRES_DB: jokito_local
+    volumes:
+      - local_postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jokito -d jokito_local"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  app:
+    image: ${JOKITO_IMAGE:?Run npm run local:deploy}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: ${LOCAL_ENV_FILE:?Run npm run local:setup}
+        format: raw
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://jokito:${STAGE_DB_PASSWORD}@postgres:5432/jokito_local
+      PUBLIC_ORIGIN: https://${LOCAL_HTTPS_HOST:-127.0.0.1}:${LOCAL_HTTPS_PORT:-8443}
+      TRUST_PROXY_HOPS: "1"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 130s
+    depends_on:
+      postgres:
+        condition: service_healthy
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      LOCAL_HTTPS_HOST: ${LOCAL_HTTPS_HOST:-127.0.0.1}
+    ports:
+      - "127.0.0.1:${LOCAL_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - local_caddy:/data
+      - local_caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  local_postgres:
+  local_caddy:
+  local_caddy_config:

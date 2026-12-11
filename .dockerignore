@@ -1,0 +1,35 @@
+**
+!Dockerfile
+!.gitattributes
+!package.json
+!package-lock.json
+!tsconfig.json
+!main.ts
+!chat.ts
+!search.ts
+!generate-embeddings.ts
+!src/
+!src/**
+!tests/
+!tests/**
+!scripts/
+!scripts/**
+!infra/
+!infra/**
+!.githooks/
+!.githooks/**
+!public/
+!public/**
+!sql/
+!sql/**
+!Carta de Alta Cocina Peruana.pdf
+# Secrets, Git history, host dependencies and deployment state never enter the build context.
+**/.env
+**/.env.*
+**/*.env
+**/*.dump
+**/*.key
+**/node_modules
+**/.git
+**/.local
+**/.tmp

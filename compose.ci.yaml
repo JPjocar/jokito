@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: jokito_test
+      POSTGRES_PASSWORD: ci-only-password
+      POSTGRES_DB: jokito_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jokito_test -d jokito_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  ai-mock:
+    image: ${CI_TEST_IMAGE:?Missing CI_TEST_IMAGE}
+    command: ["node", "infra/ai-mock.mjs"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  migrate:
+    image: ${JOKITO_IMAGE:?Missing JOKITO_IMAGE}
+    command: ["npm", "run", "db:migrate"]
+    environment:
+      DATABASE_URL: postgresql://jokito_test:ci-only-password@postgres:5432/jokito_test
+    depends_on:
+      postgres:
+        condition: service_healthy
+  app:
+    image: ${JOKITO_IMAGE:?Missing JOKITO_IMAGE}
+    init: true
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://jokito_test:ci-only-password@postgres:5432/jokito_test
+      OPENAI_API_KEY: ci-only-not-a-real-key
+      OPENAI_BASE_URL: http://ai-mock:8080/v1
+      SESSION_SECRET: ci-only-session-secret-with-more-than-32-characters
+      ADMIN_TOKEN: ci-only-admin-token-with-more-than-32-characters
+      PUBLIC_ORIGIN: https://localhost:8443
+      TRUST_PROXY_HOPS: "1"
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ai-mock:
+        condition: service_healthy
+  tests:
+    image: ${CI_TEST_IMAGE:?Missing CI_TEST_IMAGE}
+    environment:
+      TEST_DATABASE_URL: postgresql://jokito_test:ci-only-password@postgres:5432/jokito_test
+      CI_APP_URL: http://app:3000
+    depends_on:
+      app:
+        condition: service_healthy
+networks:
+  default:
+    internal: true
